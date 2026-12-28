@@ -1,3 +1,4 @@
+import { importTimings } from '../performance.js'
 import { state } from '../state.js'
 import { clearIncidents, incidentReporter } from '../diagnostics.js'
 import { loadRide } from './ride.js'
@@ -29,11 +30,14 @@ function showImportError(message) {
   }
 }
 const paintFrame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
-async function importWithRelief(source) {
+async function importWithRelief(source, selectedAt) {
   clearIncidents()
   const logIncident = incidentReporter()
   const importId = ++state.importNumber,
     loading = $('rideLoading')
+  const timing = importTimings(importId, selectedAt)
+  timing.mark('Début du traitement')
+  let status = 'Interrompu'
   loading.hidden = false
   $('notice').hidden = true
   $('loadStep').textContent = 'Lecture du parcours'
@@ -41,30 +45,43 @@ async function importWithRelief(source) {
   try {
     await paintFrame()
     if (source.size > 15000000) throw Error('Choisis un fichier de moins de 15 Mo.')
+    const read = timing.begin('Lecture et analyse du fichier')
     const xml = typeof source === 'string' ? source : await source.text()
     const parsed = parseGPX(xml)
+    read()
     if (importId !== state.importNumber) return
     let terrain = null,
       useFallback = false
     $('loadStep').textContent = 'Valhalla · Vélo de route…'
+    const match = timing.begin('Recalage Valhalla ou cache')
     const matched = automaticBike(
       parsed.groups,
       () => importId === state.importNumber,
       message => {
         $('loadStep').textContent = message
       },
-    ).catch(error => {
-      logIncident('Valhalla', error)
-      return null
-    })
+    )
+      .catch(error => {
+        logIncident('Valhalla', error)
+        return null
+      })
+      .finally(match)
     $('loadStep').textContent = 'Relief, biomes et cours d’eau…'
     await paintFrame()
     if (importId !== state.importNumber) return
+    const landDone = timing.begin('Construction du paysage avec attentes')
     try {
-      terrain = await buildLand(xml, false, matched, false, (done, total) => {
-        if (importId === state.importNumber && !useFallback)
-          $('loadStep').textContent = 'Tuiles de la carte · ' + done + '/' + total
-      })
+      terrain = await buildLand(
+        xml,
+        false,
+        matched,
+        false,
+        (done, total) => {
+          if (importId === state.importNumber && !useFallback)
+            $('loadStep').textContent = 'Tuiles de la carte · ' + done + '/' + total
+        },
+        timing,
+      )
     } catch (error) {
       if (error.source !== 'Mapzen') logIncident('Terrain en ligne', error)
       useFallback = true
@@ -73,24 +90,36 @@ async function importWithRelief(source) {
     if (useFallback) {
       $('loadStep').textContent = 'Préparation de la carte locale'
       try {
-        terrain = await buildLand(xml, true)
+        terrain = await buildLand(xml, true, null, false, undefined, timing)
       } catch (error) {
         logIncident('Terrain local', error)
       }
     }
     if (importId !== state.importNumber) return
+    landDone()
     $('loadStep').textContent = 'Création de la scène 3D'
     await paintFrame()
     if (importId !== state.importNumber) return
-    loadRide(xml, terrain, true)
+    loadRide(xml, terrain, true, timing)
+    timing.mark('Scène complète soumise')
     await paintFrame()
+    status = useFallback ? 'Secours' : 'Terminé'
   } catch (err) {
+    status = 'Erreur'
     if (importId === state.importNumber) showImportError(err.message)
   } finally {
     if (importId === state.importNumber) {
       loading.hidden = true
       for (let el of document.querySelectorAll('header,aside,nav,section,#map')) el.inert = false
-    }
+      if (status === 'Terminé' || status === 'Secours') {
+        timing.mark('Commandes disponibles')
+        // Une occasion de peinture après retrait du voile, sans bloquer l’import.
+        paintFrame().then(() => {
+          if (importId === state.importNumber) timing.mark('Carte visible (estimation)')
+          timing.report(status)
+        })
+      } else timing.report(status)
+    } else timing.report('Remplacé')
   }
 }
 export { importWithRelief }

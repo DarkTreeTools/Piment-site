@@ -9,7 +9,8 @@ import { showRide } from './panel.js'
 import { tzlookup } from '../../lib/tz-lookup.js'
 import { rad, instant, civil, lightScene } from './sky.js'
 import { setupLand } from './terrain.js'
-function loadRide(xml, land = null, freshImport = false) {
+function loadRide(xml, land = null, freshImport = false, timing) {
+  const rideDone = timing.begin('Tracé, profil et préparation de la scène')
   const ride = buildRide(xml, land)
   const { rideGroup, modelTracks, w, d, valid, lo, vertical, scale, points } = ride
   state.modelTracks = modelTracks
@@ -54,7 +55,11 @@ function loadRide(xml, land = null, freshImport = false) {
       state.timeSource = '15 juillet à 15 h par défaut · GPX sans heure'
     }
   }
+  rideDone()
+  const renderDone = timing.begin('Éclairage et premier rendu Three.js')
   lightScene()
+  renderDone()
+  timing.mark('Premier rendu soumis')
   setupLand(land)
   draw()
 }

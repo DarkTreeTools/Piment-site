@@ -30,6 +30,7 @@ async function buildLand(
 
   lookupBridges = false,
   progress = () => {},
+  timing,
 ) {
   const logIncident = incidentReporter()
   let { groups, valid } = parseGPX(xml),
@@ -48,17 +49,26 @@ async function buildLand(
       circumferenceM *
       cos(Math.atan(Math.sinh(tau * (0.5 - cy))))) /
     mapScale
-  const agJob = fieldAtlas(cx, cy, mapScale, mapWidth, mapDepth, local).catch(error => {
-    logIncident('Agriculture', error)
-    return { fields: [], sources: [], crop: [] }
-  })
+  const fieldsDone = timing.begin('Données agricoles')
+  const agJob = fieldAtlas(cx, cy, mapScale, mapWidth, mapDepth, local)
+    .catch(error => {
+      logIncident('Agriculture', error)
+      return { fields: [], sources: [], crop: [] }
+    })
+    .finally(fieldsDone)
+  const northDone = timing.begin('Occupation du sol et hydrographie')
   let lookup = local
     ? null
-    : northAtlas(cx, cy, mapScale, mapWidth, mapDepth, minWidth).catch(e => {
-        logIncident('Atlas nord-américain', e)
-        return null
-      })
+    : northAtlas(cx, cy, mapScale, mapWidth, mapDepth, minWidth)
+        .catch(e => {
+          logIncident('Atlas nord-américain', e)
+          return null
+        })
+        .finally(northDone)
+  const atlasDone = timing.begin('Biomes')
   let atlas = await biomeAtlas(cx, cy, mapScale, mapWidth, mapDepth)
+  atlasDone()
+  const sourceDone = timing.begin('Accès au catalogue cartographique')
   let template = local
     ? null
     : await requestData(services.osm.url + 'planet')
@@ -68,6 +78,7 @@ async function buildLand(
           logIncident('OpenFreeMap', error)
           return null
         })
+  sourceDone()
   if (!template?.startsWith(services.osm.url)) template = null
   const roadJob = Promise.resolve(matched).then(result => {
     matched = result
@@ -264,6 +275,7 @@ async function buildLand(
     }
     ctx.restore()
   }
+  const tilesDone = timing.begin('Tuiles, décodage et dessin')
   const { tiles, bundled, estimated, missing } = await loadTerrainTiles({
     x0,
     y0,
@@ -277,6 +289,7 @@ async function buildLand(
     progress,
     logIncident,
   })
+  tilesDone()
   let north = await lookup
   let pixels = ctx.getImageData(0, 0, 960, 960).data
   function kind(u, v) {
@@ -352,6 +365,7 @@ async function buildLand(
           gridHeight(i + 1, j) * (1 - v) +
           gridHeight(i, j + 1) * (1 - u)
   }
+  const baseDone = timing.begin('Terrain de base et attente agricole')
   const ag = await agJob,
     labels = parcelGrid(ag, nx, nz, mapWidth, mapDepth)
   const hints = new Uint8Array(nx * nz)
@@ -439,7 +453,9 @@ async function buildLand(
       }
   }
   const ink = riverInk(nx, nz, waterTypes, directions, flowSpeed, north?.reaches)
+  const waterDone = timing.begin('Ajustement des plans d’eau')
   fitWater(nx, nz, coverMap, heights)
+  waterDone()
   const lake = [],
     tones = [],
     flow = []
@@ -537,8 +553,11 @@ async function buildLand(
   scene.add(new T.Mesh(sides, ground.material))
   // Two samples per terrain edge. Keep the shoreline on its original shared edge.
 
+  baseDone()
+  const roadsDone = timing.begin('Attente réseau routier et raccords')
   const mapped = await roadJob
   await completeMappedRoads(mapped, matched, groups, template, projectX, projectZ, cx, cy, mapScale)
+  roadsDone()
   const network = mapped?.roads.length ? mapped : null
   if (network) network.metresAt = y => min + y / (metre * factor)
   if (network) network.profile = dem => profile.bind(dem, metre, metre * factor, min, estimated)
@@ -547,6 +566,7 @@ async function buildLand(
     buildMs = 0,
     mappedCount = 0
   {
+    const meshDone = timing.begin('Maillage détaillé avec routes et eau')
     const started = performance.now(),
       cols = nx * 2 + 1,
       rows = nz * 2 + 1,
@@ -727,6 +747,7 @@ async function buildLand(
       }
     }
     shoreCanvas.width = 1
+    const banksDone = timing.begin('Rives, hydrographie et tuiles détaillées')
     const bankDetail = await bridgeShorelines(
       network,
       template,
@@ -745,6 +766,7 @@ async function buildLand(
       urban,
     )
 
+    banksDone()
     await identifyDecks(network, cx, cy, mapScale, lookupBridges)
     // Restore the old connected channel only in under-resolved reaches.
     // Use the same field for the water surface, bed and bank cut.
@@ -811,9 +833,11 @@ async function buildLand(
     const baseGrade = blur(zGrid, 2),
       originalLevel = level.slice()
     if (network) filterVisibleDecks(network, mapWidth, mapDepth, cols, rows, coverage, baseGrade, level, gap)
+    const gradeDone = timing.begin('Géométrie routière et profils')
     const paving = network?.roads.length
       ? gradeRoads(network, mapWidth, mapDepth, cols, rows, zGrid, mask, factor, coverage, level)
       : null
+    gradeDone()
     // A broad height field avoids cutting a fresh notch at every triangle.
 
     // Resolve vertical disagreement in the display mesh only. The original
@@ -1197,7 +1221,12 @@ async function buildLand(
         ? zGrid[k] * (1 - u - v) + zGrid[k + 1] * u + zGrid[k + cols] * v
         : zGrid[k + cols + 1] * (u + v - 1) + zGrid[k + cols] * (1 - u) + zGrid[k + 1] * (1 - v)
     }
-    if (paving) paving.align(hd.userData.sample, scene)
+    if (paving) {
+      const end = timing.begin('Alignement de la route et construction des ponts')
+      paving.align(hd.userData.sample, scene)
+      end()
+    }
+    meshDone()
     buildMs = performance.now() - started
   }
 
@@ -1213,6 +1242,7 @@ async function buildLand(
     scene.add(water)
   }
 
+  const plantsDone = timing.begin('Placement végétation et maisons')
   let clearance = createCanvas()
   clearance.width = clearance.height = 1024
   let corridor = clearance.getContext('2d')
@@ -1349,6 +1379,7 @@ async function buildLand(
         bin.length = 0
       }
     }
+  plantsDone()
   hd.userData.vegetation = { trees: trees.length, other: houses.length }
 
   // City plots already test the building footprint. Keep a smaller
@@ -1362,7 +1393,10 @@ async function buildLand(
       v = Math.floor((p.z / mapDepth + 0.5) * 1024)
     return !hd.userData.wetAt(p.x, p.z) && !cityBuffer[4 * (v * 1024 + u) + 3]
   }
+  const townDone = timing.begin('Bâtiments urbains')
   const faceStreet = urban.render(scene, hd, mapWidth, mapDepth, coverMap, metre, cityClear)
+  townDone()
+  const farmDone = timing.begin('Champs et fermes')
   farmLandscape(
     scene,
     hd,
@@ -1378,6 +1412,7 @@ async function buildLand(
     labels,
     faceStreet,
   )
+  farmDone()
   const forest = new T.Group()
   scene.add(forest)
   function miniPlace(p, name) {
@@ -1412,12 +1447,14 @@ async function buildLand(
     })
     miniBatch(forest, records, 0.045 * modelAssetScale)
   }
+  const forestDone = timing.begin('Arbres et maisons 3D')
   regional(trees)
   miniBatch(
     scene,
     houses.map(p => miniPlace(p, p.model)),
     0.041 * modelAssetScale,
   )
+  forestDone()
   pits.finish(hd, scene, roadFree)
   // Contact footprints in map space. One byte per texel, shared by all biomes.
   function bakeContacts() {
@@ -1497,7 +1534,9 @@ async function buildLand(
     hd.geometry.addEventListener('dispose', () => tex.dispose())
     hd.userData.contactStats = { count, ms: performance.now() - start }
   }
+  const contactsDone = timing.begin('Ombres de contact')
   bakeContacts()
+  contactsDone()
 
   let notes = [
     bundled ? 'Relief Mapzen intégré' : '',
