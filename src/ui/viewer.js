@@ -107,50 +107,17 @@ function roadBase() {
     : Math.max(19, (13 * M.clientWidth) / M.clientHeight)
 }
 
-const supportsCascades = installMapShadows()
-const cascadeSwitch = $('cascadeSwitch')
-const shadowPreference = 'piment.cascades'
-
-function configureShadows(enabled) {
-  const cascades = supportsCascades && enabled
-  for (const light of mapLights) {
-    state.S.remove(light)
-    light.shadow.dispose()
-  }
-  mapLights.length = 0
-  const resolutions = cascades ? shadows.cascades : shadows.single
-  for (const resolution of resolutions) {
-    const light = new T.DirectionalLight(0xffffff, 0)
-    light.castShadow = true
-    light.shadow.mapSize.set(resolution, resolution)
-    light.shadow.autoUpdate = false
-    light.shadow.bias = cascades ? -0.00002 : -0.00018
-    mapLights.push(light)
-    state.S.add(light)
-  }
-  cascadeSwitch.setAttribute('aria-checked', String(cascades))
-  cascadeSwitch.disabled = !supportsCascades
-  $('shadowMode').textContent = cascades ? '3 cascades · Détail au zoom' : 'Mode classique · 1 seule passe'
-  state.R.shadowMap.needsUpdate = true
+installMapShadows()
+for (const resolution of shadows.cascades) {
+  const light = new T.DirectionalLight(0xffffff, 0)
+  light.castShadow = true
+  light.shadow.mapSize.set(resolution, resolution)
+  light.shadow.autoUpdate = false
+  light.shadow.bias = -0.00002
+  mapLights.push(light)
+  state.S.add(light)
 }
-let startWithCascades = true
-try {
-  startWithCascades = localStorage.getItem(shadowPreference) !== 'off'
-} catch {
-  // volontaire : préférences locales facultatives
-}
-configureShadows(startWithCascades)
-cascadeSwitch.onclick = () => {
-  const enabled = mapLights.length === 1
-  startWithCascades = enabled
-  configureShadows(enabled)
-  try {
-    localStorage.setItem(shadowPreference, enabled ? 'on' : 'off')
-  } catch {
-    // volontaire : préférences locales facultatives
-  }
-  draw()
-}
+state.R.shadowMap.needsUpdate = true
 const overlay = document.createElement('canvas'),
   pen = overlay.getContext('2d')
 overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none'

@@ -25,7 +25,7 @@ export const vegetation = {
 }
 
 // Résolutions des cartes d’ombres en pixels, de la plus proche à la plus éloignée.
-export const shadows = { cascades: [1024, 1024, 2048], single: [2048] }
+export const shadows = { cascades: [1024, 1024, 2048] }
 
 // Délais en millisecondes par tentative et nombres de tâches simultanées.
 export const network = {

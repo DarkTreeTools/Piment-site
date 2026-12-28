@@ -328,13 +328,6 @@ aside {
   line-height: 1.4;
   margin: 10px 0;
 }
-#terrain button {
-  display: block;
-  font-size: 13px;
-  padding: 9px 12px;
-  margin: 4px 0;
-  background: #126854;
-}
 #terrain a {
   color: #126854;
 }
@@ -344,57 +337,6 @@ aside {
   text-transform: none;
   font-weight: 500;
 }
-#shadowChoice {
-  width: 100%;
-  margin: 5px 0;
-}
-#cascadeSwitch {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  padding: 3px 0;
-  background: transparent;
-  color: inherit;
-  font: 700 13px system-ui;
-  border: 0;
-  border-radius: 4px;
-}
-#cascadeSwitch i {
-  display: block;
-  width: 34px;
-  height: 20px;
-  border-radius: 12px;
-  background: #687d79;
-  padding: 3px;
-  box-sizing: border-box;
-}
-#cascadeSwitch i:before {
-  content: '';
-  display: block;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: white;
-}
-#cascadeSwitch[aria-checked='true'] i {
-  background: #165b50;
-}
-#cascadeSwitch[aria-checked='true'] i:before {
-  transform: translateX(14px);
-}
-#cascadeSwitch:disabled {
-  display: none;
-}
-#shadowMode {
-  display: block;
-  color: #48645e;
-  font: 12px system-ui;
-  letter-spacing: normal;
-  text-transform: none;
-}
-
 #rideLoading {
   position: fixed;
   inset: 0;

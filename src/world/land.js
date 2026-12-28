@@ -5,7 +5,7 @@ import { parseGPX } from './gpx.js'
 import { circumferenceM, unitsPerMetre } from '../geo.js'
 import { services, vegetation as PIMENT_PROPS } from '../config.js'
 import { createCanvas } from '../engine/context.js'
-import { cos, tau, T, V, modelAssetScale, PI } from '../engine/math.js'
+import { cos, tau, T, V, modelAssetScale } from '../engine/math.js'
 import { fieldAtlas, osmFieldEdges, parcelGrid, farmLandscape } from './farm.js'
 import { northAtlas, biomeAtlas, cyclingProfile } from './atlases.js'
 import { requestData } from '../services.js'
@@ -1499,56 +1499,6 @@ async function buildLand(
   }
   bakeContacts()
 
-  let box = [
-    (Math.atan(Math.sinh((0.5 - cy - mapDepth / 2 / mapScale) * tau)) * 180) / PI,
-    (cx - mapWidth / 2 / mapScale - 0.5) * 360,
-    (Math.atan(Math.sinh((0.5 - cy + mapDepth / 2 / mapScale) * tau)) * 180) / PI,
-    (cx + mapWidth / 2 / mapScale - 0.5) * 360,
-  ]
-    .map(x => x.toFixed(5))
-    .join(',')
-  function refine(elements) {
-    let mask = createCanvas()
-    mask.width = mask.height = 960
-    let brush = mask.getContext('2d')
-    let validWays = elements.filter(
-      o =>
-        o.geometry?.length > 3 &&
-        o.nodes?.[0] === o.nodes?.at(-1) &&
-        ['mixed', 'broadleaved', 'needleleaved'].includes(o.tags.leaf_type),
-    )
-    for (let o of validWays) {
-      brush.fillStyle = { mixed: '#0000ff', broadleaved: '#ff0000', needleleaved: '#00ff00' }[
-        o.tags.leaf_type
-      ]
-      brush.beginPath()
-      o.geometry.forEach(({ lat, lon }, i) => {
-        let p = { lat: (lat * PI) / 180, lon: (lon * PI) / 180 },
-          x = (((projectX(p) - cx) * mapScale) / mapWidth + 0.5) * 960,
-          y = (((projectZ(p) - cy) * mapScale) / mapDepth + 0.5) * 960
-        i ? brush.lineTo(x, y) : brush.moveTo(x, y)
-      })
-      brush.fill()
-    }
-    let px = brush.getImageData(0, 0, 960, 960).data
-
-    for (let m of [...forest.children]) {
-      forest.remove(m)
-      m.geometry.dispose()
-      m.material.dispose()
-      m.dispose()
-    }
-    for (let p of trees) {
-      let i =
-        4 *
-        (Math.max(0, Math.floor((p.x / mapWidth + 0.5) * 960)) +
-          960 * Math.max(0, Math.floor((p.z / mapDepth + 0.5) * 960)))
-      p.leaf = px[i + 3] < 120 || px[i + 2] > 120 ? undefined : px[i + 1] > 120
-    }
-    regional(trees)
-
-    return validWays
-  }
   let notes = [
     bundled ? 'Relief Mapzen intégré' : '',
     mappedCount ? 'Rives OSM simplifiées' : '',
@@ -1629,8 +1579,6 @@ async function buildLand(
       (north?.summary() || '') +
       (north?.classes.size ? '' : atlas.summary()),
     available: atlas.counts.size,
-    box,
-    refine,
     origin,
     valid,
     place,

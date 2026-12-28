@@ -46,7 +46,6 @@ function installMapShadows() {
  #endif
  `,
   )
-  return true
 }
 // The sun supplies direction and color. Only the first cascade contributes light.
 

@@ -1,10 +1,6 @@
 import { state } from '../state.js'
-import { $, roadBase, draw, setRelief } from './viewer.js'
+import { $, roadBase, draw } from './viewer.js'
 import { fmt } from './format.js'
-
-import { incidentReporter } from '../diagnostics.js'
-import { requestData } from '../services.js'
-import { services } from '../config.js'
 
 function setupLand(land) {
   const el = $('terrain')
@@ -14,54 +10,7 @@ function setupLand(land) {
     place.textContent = land.place
     el.append(place)
   }
-  if (land && !land.local) addForestButton(el, land)
   addRouteInfo(el, land)
-}
-
-function addForestButton(el, land) {
-  const button = document.createElement('button')
-  button.textContent = '🌳 Affiner les forêts'
-  const msg = document.createElement('small')
-  msg.setAttribute('role', 'status')
-  el.append(button, msg)
-  button.onclick = async function () {
-    const logIncident = incidentReporter()
-    this.disabled = true
-    msg.textContent = 'Recherche…'
-    let box = land.box
-    try {
-      let q =
-        '[out:json][timeout:12];(way["natural"="wood"]["leaf_type"](' +
-        box +
-        ');way["landuse"="forest"]["leaf_type"](' +
-        box +
-        '););out geom 1000;'
-      let data = await requestData(services.overpass.url + encodeURIComponent(q)).then(r => r.json())
-      if (land !== state.detailSpec?.land) return
-      const ways = land.refine(data.elements)
-      setRelief(state.reliefChoice)
-      draw()
-      let names = [
-        ...new Set(
-          ways
-            .map(
-              o =>
-                ({ broadleaved: 'feuillus', needleleaved: 'conifères', mixed: 'forêt mixte' })[
-                  o.tags.leaf_type
-                ],
-            )
-            .filter(Boolean),
-        ),
-      ]
-      msg.textContent = names.length
-        ? 'Types cartographiés dans le secteur : ' + names.join(', ')
-        : 'Aucun type identifié ici. Les arbres restent symboliques.'
-    } catch (error) {
-      logIncident('Overpass', error)
-      msg.textContent = 'Service forestier indisponible.'
-      this.disabled = false
-    }
-  }
 }
 
 function addRouteInfo(el, land) {
