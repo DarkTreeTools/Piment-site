@@ -1,4 +1,4 @@
-import { refineBank, triangulate } from './shore-cdt.js'
+import { adaptBank, indexRing, refineBank, triangulate } from './shore-cdt.js'
 // Projette le GPX, charge les tuiles et construit la scène de terrain.
 import { prepareShoreGrid, smoothGrid } from './shore-grid.js'
 import { fitWater, filterVisibleDecks, prepareRoadTiles, bridgeShorelines } from './banks.js'
@@ -137,7 +137,9 @@ async function buildLand(
   roadJob.catch(() => {})
 
   // Keep polygon shorelines independent of biome pixels and estimated channel widths.
-  const useCdt = new URLSearchParams(location.search).get('rives') !== 'classique'
+  const mode = new URLSearchParams(location.search).get('rives')
+  const useCdt = mode !== 'classique'
+  const adaptive = useCdt && mode !== 'cdt'
   const shorePoints = new Map()
   const widthCells = 4 * Math.round(mapWidth * 10)
   const depthCells = 4 * Math.round(mapDepth * 10)
@@ -197,7 +199,12 @@ async function buildLand(
           continue
         banks.beginPath()
         for (let ring of f.loadGeometry()) {
-          if (useCdt) for (const p of ring) rememberPoint(p, f.extent, x, y)
+          if (adaptive) {
+            indexRing(shorePoints, ring, f.extent, (x - x0) * unit, (y - y0) * unit,
+              unit, mapWidth, mapDepth, widthCells, depthCells)
+          } else if (useCdt) {
+            for (const p of ring) rememberPoint(p, f.extent, x, y)
+          }
           ring.forEach((p, j) => banks[j ? 'lineTo' : 'moveTo'](p.x / f.extent, p.y / f.extent))
           banks.closePath()
         }
@@ -976,6 +983,8 @@ async function buildLand(
         }
       return false
     }
+    const vertexBudget = 12000
+    let addedVertices = 0
     function bankFace(poly, color, cell = null) {
       if (poly.length < 3) return
       let all = poly.map(bankVertex)
@@ -1009,10 +1018,14 @@ async function buildLand(
       if (useCdt && cell !== null && wet.length >= 3 && dry.length >= 3 && !protectedBank(cell)) {
         const candidates = shorePoints.get(cell)
         const water = wet.slice(), border = rim.slice()
-        if (candidates) refineBank(water, border, candidates, gap)
+        let added = 0
+        if (candidates && adaptive && addedVertices < vertexBudget)
+          added = adaptBank(water, border, candidates, gap, vertexBudget - addedVertices)
+        else if (candidates && !adaptive) refineBank(water, border, candidates, gap)
         const waterMesh = triangulate(water)
         const borderMesh = border.length >= 3 ? triangulate(border) : []
         if (waterMesh && borderMesh) {
+          addedVertices += added
           wet = water
           rim = border
           waterFaces = waterMesh
@@ -1255,6 +1268,7 @@ async function buildLand(
       paving.align(hd.userData.sample, scene)
       end()
     }
+    if (adaptive) timing.mark('Rives adaptatives · ' + addedVertices + ' sommets ajoutés')
     meshDone()
     buildMs = performance.now() - started
   }
