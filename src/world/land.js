@@ -1,4 +1,5 @@
 // Projette le GPX, charge les tuiles et construit la scène de terrain.
+import { prepareShoreGrid, smoothGrid } from './shore-grid.js'
 import { fitWater, filterVisibleDecks, prepareRoadTiles, bridgeShorelines } from './banks.js'
 import { incidentReporter } from '../diagnostics.js'
 import { circumferenceM, unitsPerMetre } from '../geo.js'
@@ -315,6 +316,19 @@ async function buildLand(
   })
   signal.throwIfAborted()
   tilesDone()
+  let nx = 2 * Math.round(mapWidth * 10),
+    nz = 2 * Math.round(mapDepth * 10),
+    heights = [],
+    min = Infinity,
+    max = -Infinity
+  const metres = unitsPerMetre(mapScale, origin.lat)
+  const shoreJob = mappedTiles.size
+    ? prepareShoreGrid(
+        { cols: nx * 2 + 1, rows: nz * 2 + 1, res, mappedTiles, x0, y0, unit, mapWidth, mapDepth, metres },
+        banks,
+        signal,
+      )
+    : null
   const [north, atlas] = await Promise.all([lookup, atlasJob])
   let pixels = ctx.getImageData(0, 0, 960, 960).data
   function kind(u, v) {
@@ -329,12 +343,6 @@ async function buildLand(
             ? 3
             : 4
   }
-  let nx = 2 * Math.round(mapWidth * 10),
-    nz = 2 * Math.round(mapDepth * 10),
-    heights = [],
-    min = Infinity,
-    max = -Infinity
-  const metres = unitsPerMetre(mapScale, origin.lat)
   const profile = cyclingProfile(
     groups,
     p => ({ x: ((projectX(p) - cx) * mapScale) / metres, z: ((projectZ(p) - cy) * mapScale) / metres }),
@@ -621,17 +629,7 @@ async function buildLand(
       level = new Float32Array(N),
       waterId = new Int32Array(N).fill(-1)
     const coast = new Uint8Array(N)
-    function blur(input, passes) {
-      let a = input.slice(),
-        b = new Float32Array(N)
-      for (let n = 0; n < passes; n++) {
-        for (let i = 0; i < N; i++)
-          b[i] = (2 * a[i] + a[i % cols ? i - 1 : i] + a[i % cols === cols - 1 ? i : i + 1]) * 0.25
-        for (let i = 0; i < N; i++)
-          a[i] = (2 * b[i] + b[i < cols ? i : i - cols] + b[i >= N - cols ? i : i + cols]) * 0.25
-      }
-      return a
-    }
+    const blur = (input, passes) => smoothGrid(input, passes, cols)
     for (let j = 0; j < nz; j++)
       for (let i = 0; i < nx; i++) {
         let id = j * nx + i
@@ -649,62 +647,19 @@ async function buildLand(
 
     // Sample area coverage, preserving islands. Fade to the old field away
     // from mapped polygons; never interpret a missing tile as dry ground.
-    const mapped = new Float32Array(N),
-      channel = new Float32Array(N)
+    const channel = new Float32Array(N)
     // Keep the original selected river corridor before applying finer shoreline data.
     const corridor = Float32Array.from(field, (v, k) => (waterTypes[waterId[k]] === 2 ? v : 0))
     const oldFlow = blur(corridor, 4)
 
-    if (mappedTiles.size) {
-      const rgba = banks.getImageData(0, 0, res, res).data
-      for (let j = 0; j < rows; j++)
-        for (let i = 0; i < cols; i++) {
-          let k = j * cols + i,
-            u = i / (cols - 1),
-            v = j / (rows - 1)
-          if (
-            !mappedTiles.has(
-              Math.floor(x0 + (u * mapWidth) / unit) + ',' + Math.floor(y0 + (v * mapDepth) / unit),
-            )
-          )
-            continue
-          let sum = 0
-          for (let a = -2; a <= 2; a++)
-            for (let b = -2; b <= 2; b++) {
-              let x = Math.min(res - 1, Math.max(0, Math.floor(((i + a * 0.2) * res) / (cols - 1))))
-              let y = Math.min(res - 1, Math.max(0, Math.floor(((j + b * 0.2) * res) / (rows - 1))))
-              sum += rgba[4 * (x + y * res) + 3]
-            }
-          mapped[k] = sum / 6375
-        }
-
-      // A narrow mapped polygon can run between grid vertices. Expand its core
-      // by one cell with a radial falloff, only where the channel is thin.
-
-      // Give mapped water exclusive priority within the positional uncertainty
-      // of the continental dataset. Reconnect narrow reaches on the mapped axis.
-      const nearby = blur(mapped, 12)
-      const steps = new Int16Array(N).fill(-1),
-        queue = new Int32Array(N)
-      let head = 0,
-        tail = 0,
-        range = Math.min(48, Math.max(6, Math.ceil((310 * metres * (cols - 1)) / mapWidth)))
-      for (let k = 0; k < N; k++)
-        if (mapped[k] > 0.06) {
-          steps[k] = 0
-          queue[tail++] = k
-        }
-      while (head < tail) {
-        let k = queue[head++],
-          x = k % cols
-        if (steps[k] >= range) continue
-        for (let q of [k - cols, k + cols, x ? k - 1 : -1, x < cols - 1 ? k + 1 : -1]) {
-          if (steps[q] === -1) {
-            steps[q] = steps[k] + 1
-            queue[tail++] = q
-          }
-        }
-      }
+    const waiting = timing.begin('Attente du calcul des rives')
+    const shoreGrid = await shoreJob
+    signal.throwIfAborted()
+    waiting()
+    if (shoreGrid) timing.mark(shoreGrid.fallback ? 'Rives sur le fil principal' : 'Rives par worker')
+    const mapped = shoreGrid?.mapped ?? new Float32Array(N)
+    if (shoreGrid) {
+      const { nearby, steps, range } = shoreGrid
       for (let k = 0; k < N; k++)
         if (steps[k] >= 0) {
           let u = (k % cols) / (cols - 1),
