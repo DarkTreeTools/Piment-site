@@ -1,3 +1,4 @@
+import { appendWater, cutWater, prepareVectors } from './vector-banks.js'
 import { refineBank, triangulate } from './shore-cdt.js'
 // Projette le GPX, charge les tuiles et construit la scène de terrain.
 import { prepareShoreGrid, smoothGrid } from './shore-grid.js'
@@ -137,7 +138,10 @@ async function buildLand(
   roadJob.catch(() => {})
 
   // Keep polygon shorelines independent of biome pixels and estimated channel widths.
-  const useCdt = new URLSearchParams(location.search).get('rives') !== 'classique'
+  const mode = new URLSearchParams(location.search).get('rives')
+  const useCdt = mode === 'cdt'
+  const useVectors = !useCdt && mode !== 'classique'
+  const vectorTiles = []
   const shorePoints = new Map()
   const widthCells = 4 * Math.round(mapWidth * 10)
   const depthCells = 4 * Math.round(mapDepth * 10)
@@ -174,6 +178,7 @@ async function buildLand(
     dividers.tile(layers, (x - x0) * sx, (y - y0) * sz, sx, sz, urban)
     let waterLayer = layers.water
     if (waterLayer) {
+      const polygons = []
       banks.save()
       banks.setTransform(
         (res * unit) / mapWidth,
@@ -196,7 +201,9 @@ async function buildLand(
         )
           continue
         banks.beginPath()
-        for (let ring of f.loadGeometry()) {
+        const rings = f.loadGeometry()
+        if (useVectors) appendWater(polygons, rings, f.extent)
+        for (const ring of rings) {
           if (useCdt) for (const p of ring) rememberPoint(p, f.extent, x, y)
           ring.forEach((p, j) => banks[j ? 'lineTo' : 'moveTo'](p.x / f.extent, p.y / f.extent))
           banks.closePath()
@@ -204,6 +211,8 @@ async function buildLand(
         banks.fill('evenodd')
       }
       banks.restore()
+      if (polygons.length)
+        vectorTiles.push({ polygons, x: (x - x0) * unit - mapWidth / 2, z: (y - y0) * unit - mapDepth / 2 })
       mappedTiles.add(x + ',' + y)
     }
     ctx.save()
@@ -337,6 +346,10 @@ async function buildLand(
     min = Infinity,
     max = -Infinity
   const metres = unitsPerMetre(mapScale, origin.lat)
+  const vectors = vectorTiles.length
+    ? prepareVectors([vectorTiles, mapWidth, mapDepth, nx * 2 + 1, nz * 2 + 1, unit], signal)
+    : null
+  vectorTiles.length = 0
   const shoreJob = mappedTiles.size
     ? prepareShoreGrid(
         { cols: nx * 2 + 1, rows: nz * 2 + 1, res, mappedTiles, x0, y0, unit, mapWidth, mapDepth, metres },
@@ -830,6 +843,11 @@ async function buildLand(
       ? gradeRoads(network, mapWidth, mapDepth, cols, rows, zGrid, mask, factor, coverage, level)
       : null
     gradeDone()
+    const waitVectors = timing.begin('Attente des contours OSM')
+    const vectorCells = vectors ? await vectors() : null
+    waitVectors()
+    signal.throwIfAborted()
+    let vectorCuts = 0
     // A broad height field avoids cutting a fresh notch at every triangle.
 
     // Resolve vertical disagreement in the display mesh only. The original
@@ -976,7 +994,7 @@ async function buildLand(
         }
       return false
     }
-    function bankFace(poly, color, cell = null) {
+    function bankFace(poly, color, cell = null, pieces = null) {
       if (poly.length < 3) return
       let all = poly.map(bankVertex)
       function split(points, threshold) {
@@ -1033,6 +1051,15 @@ async function buildLand(
             for (const index of waterFaces) emit(wet[index])
           } else {
             for (let i = 2; i < wet.length; i++) {
+              if (pieces) {
+                const cut = cutWater([wet[0], wet[i - 1], wet[i]], pieces)
+                if (cut) {
+                  vectorCuts++
+                  for (const p of cut.water) emit(p)
+                  for (const p of cut.ground) shoreIndices.push(extra(p.x, p.h, p.z, color || 0x91ac64))
+                  continue
+                }
+              }
               emit(wet[0])
               emit(wet[i - 1])
               emit(wet[i])
@@ -1142,8 +1169,10 @@ async function buildLand(
                 b = shorePoint(k + 1),
                 c = shorePoint(k + cols),
                 e = shorePoint(k + cols + 1)
-              bankFace([a, c, b], color, k)
-              bankFace([b, c, e], color, k)
+              const pieces = vectorCells?.get(k)
+              const maskPieces = pieces && !protectedBank(k) ? pieces : null
+              bankFace([a, c, b], color, k, maskPieces)
+              bankFace([b, c, e], color, k, maskPieces)
               continue
             }
             let a = vert(k, color),
@@ -1255,6 +1284,7 @@ async function buildLand(
       paving.align(hd.userData.sample, scene)
       end()
     }
+    if (useVectors) timing.mark('Contours OSM · ' + vectorCuts + ' triangles découpés')
     meshDone()
     buildMs = performance.now() - started
   }
