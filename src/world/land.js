@@ -1,4 +1,4 @@
-import { adaptBank, indexRing, refineBank, triangulate } from './shore-cdt.js'
+import { adaptBank, bankSmoother, indexRing, refineBank, triangulate } from './shore-cdt.js'
 // Projette le GPX, charge les tuiles et construit la scène de terrain.
 import { prepareShoreGrid, smoothGrid } from './shore-grid.js'
 import { fitWater, filterVisibleDecks, prepareRoadTiles, bridgeShorelines } from './banks.js'
@@ -984,6 +984,7 @@ async function buildLand(
       return false
     }
     const vertexBudget = 12000
+    const smoother = adaptive && mode !== 'adaptatif' ? bankSmoother(gap) : null
     let addedVertices = 0
     function bankFace(poly, color, cell = null) {
       if (poly.length < 3) return
@@ -1020,11 +1021,12 @@ async function buildLand(
         const water = wet.slice(), border = rim.slice()
         let added = 0
         if (candidates && adaptive && addedVertices < vertexBudget)
-          added = adaptBank(water, border, candidates, gap, vertexBudget - addedVertices)
+          added = adaptBank(water, border, candidates, gap, vertexBudget - addedVertices, !!smoother)
         else if (candidates && !adaptive) refineBank(water, border, candidates, gap)
         const waterMesh = triangulate(water)
         const borderMesh = border.length >= 3 ? triangulate(border) : []
         if (waterMesh && borderMesh) {
+          if (borderMesh.length) smoother?.join(water, border, waterMesh, borderMesh)
           addedVertices += added
           wet = water
           rim = border
@@ -1037,6 +1039,7 @@ async function buildLand(
         let id = wet.find(p => p.id >= 0)?.id
         if (id != null) {
           function emit(p) {
+            p.node?.water.push(lake.length)
             lake.push(p.x, p.h, p.z)
             // Reuse the existing colour buffer to interpolate the bank field.
             tones.push((p.seaM || 0) / 1000, 1 + Math.max(0, p.dist), 1)
@@ -1060,6 +1063,7 @@ async function buildLand(
           let t = Math.max(0, Math.min(1, 1 + p.dist / 0.19))
           let y = p.y + (p.h - p.y) * t * t * (3 - 2 * t)
           let idx = extra(p.x, y, p.z, tint)
+          p.node?.ground.push(idx * 3)
           let green = Math.min(1, Math.max(0, 1 + p.dist / 0.29))
           let sand = Math.min(1, Math.max(0, 1 + p.dist / 0.095))
           let mix = 0.8 * green,
@@ -1171,6 +1175,11 @@ async function buildLand(
             indices[used++] = e
           }
       }
+    if (smoother) {
+      const finishSmoothing = timing.begin('Lissage des rives')
+      smoother.apply(lake, xyz)
+      finishSmoothing()
+    }
     let g = new T.BufferGeometry()
     if (shoreIndices.length) {
       let merged = new Uint32Array(used + shoreIndices.length)

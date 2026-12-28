@@ -66,7 +66,7 @@ export function indexRing(cells, ring, extent, left, top, unit, width, depth, nx
 
 // Subdivision binaire de la seule arête partagée. Les extrémités sur les
 // triangles voisins restent fixes. La chaîne est monotone dans l'axe AB.
-export function adaptBank(wet, rim, segments, gap, budget) {
+export function adaptBank(wet, rim, segments, gap, budget, smooth = false) {
   const edge = wet.findIndex((p, i) => p.dist === 0 && wet[(i + 1) % wet.length].dist === 0)
   if (edge < 0) return 0
   const a = wet[edge], b = wet[(edge + 1) % wet.length]
@@ -94,7 +94,8 @@ export function adaptBank(wet, rim, segments, gap, budget) {
     }
     if (offset <= 0 || offset > limit) return
     // Limiter la pente au raccord et ignorer les détails sous la tolérance.
-    offset = Math.min(offset, 0.65 * length * Math.min(t, 1 - t))
+    const slope = smooth ? 0.28 : 0.65
+    offset = Math.min(offset, slope * length * Math.min(t, 1 - t))
     if (Math.abs(offset - (left + right) / 2) < gap * 0.012) return
     const h = a.h + t * (b.h - a.h)
     const p = { x: x + nx * offset, z: z + nz * offset, h, y: h, dist: 0, id: a.id }
@@ -110,6 +111,87 @@ export function adaptBank(wet, rim, segments, gap, budget) {
     rim.splice(opposite + 1, 0, ...chain.reverse())
   }
   return chain.length
+}
+
+// Relier les fragments de rive à la précision des positions WebGL. Seuls les
+// points intérieurs d'une chaîne continue peuvent bouger. Les extrémités
+// contre les routes, les ponts et les faces de secours restent ancrées.
+export function bankSmoother(gap) {
+  const nodes = new Map()
+  function point(p) {
+    if (p.dist !== 0) return p
+    const x = Math.fround(p.x), z = Math.fround(p.z)
+    const key = x + ',' + z
+    let node = nodes.get(key)
+    if (!node) {
+      node = { x, z, x0: x, z0: z, links: [], faces: [], water: [], ground: [] }
+      nodes.set(key, node)
+    }
+    p.node = node
+    return node
+  }
+  function register(points, indices) {
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = points[indices[i]], b = points[indices[i + 1]], c = points[indices[i + 2]]
+      const minArea = area(a, b, c) * 0.2
+      if (a.faces) a.faces.push({ b, c, minArea })
+      if (b.faces) b.faces.push({ b: c, c: a, minArea })
+      if (c.faces) c.faces.push({ b: a, c: b, minArea })
+    }
+  }
+  function join(wet, rim, waterFaces, rimFaces) {
+    const line = wet.map(point)
+    for (let i = 0; i < line.length; i++) {
+      const a = line[i], b = line[(i + 1) % line.length]
+      if (a.links && b.links && a !== b) {
+        a.links.push(b)
+        b.links.push(a)
+      }
+    }
+    register(line, waterFaces)
+    register(rim.map(point), rimFaces)
+  }
+  const maxMoveSquared = (0.18 * gap) ** 2
+  function apply(lake, xyz) {
+    const active = []
+    for (const p of nodes.values())
+      if (p.links.length === 2 && p.water.length && p.ground.length) active.push(p)
+    for (let pass = 0; pass < 4; pass++) {
+      for (const p of active) {
+        const [a, b] = p.links
+        const da = Math.sqrt((a.x - p.x) ** 2 + (a.z - p.z) ** 2)
+        const db = Math.sqrt((b.x - p.x) ** 2 + (b.z - p.z) ** 2)
+        const t = da / (da + db || 1)
+        const dx = a.x + t * (b.x - a.x) - p.x
+        const dz = a.z + t * (b.z - a.z) - p.z
+        const scale = Math.min(0.65, 0.14 * gap / (Math.sqrt(dx * dx + dz * dz) || 1))
+        p.tx = p.x + scale * dx
+        p.tz = p.z + scale * dz
+      }
+      for (const p of active) {
+        const x = p.x, z = p.z
+        for (let weight = 1; weight >= 0.125; weight *= 0.5) {
+          p.x = Math.fround(x + weight * (p.tx - x))
+          p.z = Math.fround(z + weight * (p.tz - z))
+          if ((p.x - p.x0) ** 2 + (p.z - p.z0) ** 2 <= maxMoveSquared &&
+              p.faces.every(f => area(p, f.b, f.c) > f.minArea)) break
+          p.x = x
+          p.z = z
+        }
+      }
+    }
+    for (const p of active) {
+      for (const i of p.water) {
+        lake[i] = p.x
+        lake[i + 2] = p.z
+      }
+      for (const i of p.ground) {
+        xyz[i] = p.x
+        xyz[i + 2] = p.z
+      }
+    }
+  }
+  return { join, apply }
 }
 
 // Ne jamais agrandir la surface mouillée. Le point OSM doit être strictement
