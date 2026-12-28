@@ -3,7 +3,7 @@ import { state } from '../state.js'
 import { clearIncidents, incidentReporter } from '../diagnostics.js'
 import { loadRide } from './ride.js'
 import { buildLand } from '../world/land.js'
-import { $ } from './viewer.js'
+import { $, setWaterPaused } from './viewer.js'
 import { parseGPX } from '../world/gpx.js'
 import { automaticBike } from '../world/routing.js'
 
@@ -43,6 +43,7 @@ async function importWithRelief(source, selectedAt) {
   const timing = importTimings(importId, selectedAt)
   timing.mark('Début du traitement')
   let status = 'Interrompu'
+  setWaterPaused(true)
   loading.hidden = false
   $('notice').hidden = true
   $('loadStep').textContent = 'Lecture du parcours'
@@ -125,10 +126,16 @@ async function importWithRelief(source, selectedAt) {
         timing.mark('Commandes disponibles')
         // Une occasion de peinture après retrait du voile, sans bloquer l’import.
         paintFrame().then(() => {
-          if (importId === state.importNumber) timing.mark('Carte visible (estimation)')
+          if (importId === state.importNumber) {
+            timing.mark('Carte visible (estimation)')
+            setWaterPaused(false)
+          }
           timing.report(status)
         })
-      } else timing.report(status)
+      } else {
+        setWaterPaused(false)
+        timing.report(status)
+      }
     } else timing.report('Remplacé')
   }
 }

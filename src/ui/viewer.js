@@ -28,15 +28,29 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
 let lastRendered = 0
 function setWaterTime() {
   lastRendered = performance.now()
+  if (waterPaused) return
   waveTime.value = reduceMotion.matches ? 0 : lastRendered * 0.001
 }
-let waterFrame
+let waterFrame = null
+let waterPaused = false
+
+export function setWaterPaused(paused) {
+  waterPaused = paused
+  if (paused) {
+    if (waterFrame !== null) cancelAnimationFrame(waterFrame)
+    waterFrame = null
+  } else {
+    scheduleWater()
+  }
+}
+
 function scheduleWater() {
-  if (!waterFrame && !document.hidden && !reduceMotion.matches && state.detailSpec?.land?.ink)
+  if (!waterPaused && waterFrame === null && !document.hidden && !reduceMotion.matches && state.detailSpec?.land?.ink)
     waterFrame = requestAnimationFrame(animateWater)
 }
 function animateWater() {
-  waterFrame = 0
+  waterFrame = null
+  if (waterPaused) return
   scheduleWater()
   if (document.hidden || reduceMotion.matches || frame || drag || performance.now() - lastRendered < 70)
     return
