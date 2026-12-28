@@ -172,12 +172,6 @@ function queueDraw() {
     })
 }
 // Depth cue referenced to the orbit pivot so zooming never fogs the foreground.
-// Layered atmospheric extinction in map mode. Keep the detail renderer independent.
-// Same linear sky radiance for the dome and distant landscape, excluding the solar disk.
-$('seeSun').onclick = () => {
-  state.S.userData.sunView = !state.S.userData.sunView
-  draw()
-}
 M.addEventListener('keydown', e => {
   if (e.target !== M || e.altKey || e.metaKey || e.ctrlKey) return
   switch (e.key) {
@@ -276,18 +270,8 @@ function draw() {
   state.C.right = f / 2
   state.C.aspect = w / h
   state.C.fov = 10 + 14 * (1 - Math.pow(Math.max(state.zoom, 1), -0.57))
-  if (state.S.userData.sunView && state.S.userData.sunZoom !== state.zoom) state.S.userData.sunView = false
-  state.S.userData.sunZoom = state.zoom
 
   $('reliefChoices').hidden = !state.detailSpec?.land
-  const sunButton = $('seeSun')
-
-  sunButton.textContent = state.S.userData.sunView
-    ? '↩ Retour à la carte'
-    : sun.position.y <= 0
-      ? '☾ Voir l’horizon'
-      : '☀ Voir le soleil'
-
   let distance = f / (2 * state.C.aspect * Math.tan((state.C.fov * PI) / 360))
   state.C.far = distance + 75
   state.C.near = Math.max(0.004, distance * 0.005)
@@ -303,28 +287,6 @@ function draw() {
   state.C.lookAt(focusHeight)
   marker.visible = false
   protectCamera()
-  if (state.S.userData.sunView) {
-    const dir = sun.position.clone().normalize()
-    // Clear the lower solar limb in the preview only. Leave the orbit pivot intact.
-    const sample = state.detailSpec?.land?.hd?.userData.sample
-    const elevation = Math.max(0, Math.asin(dir.y)),
-      az = Math.atan2(dir.x, dir.z)
-    if (sample && elevation < 0.55) {
-      const dx = sin(az),
-        dz = cos(az),
-        grade = Math.tan(elevation - 0.00465)
-      let floor = state.C.position.y
-      for (let r = 0; r < distance + 24; r += 0.025) {
-        const y = sample(state.C.position.x + r * dx, state.C.position.z + r * dz) * reliefRatio
-        if (Number.isFinite(y)) floor = Math.max(floor, y + 0.26 - r * grade)
-      }
-      state.C.position.y = floor
-    }
-    state.C.fov = 46
-    state.C.updateProjectionMatrix()
-    const tilt = elevation - Math.min(0.19, elevation + 0.05)
-    state.C.lookAt(state.C.position.clone().add(new V(sin(az) * cos(tilt), sin(tilt), cos(az) * cos(tilt))))
-  }
   alignMapShadows(focusHeight, f)
   atmosphere(state.S)
   state.R.render(state.S, state.C)
@@ -442,7 +404,6 @@ function anchor(x, y, radius) {
 M.addEventListener(
   'wheel',
   e => {
-    state.S.userData.sunView = false
     e.preventDefault()
     let box = M.getBoundingClientRect()
     const delta = Math.max(-320, Math.min(320, e.deltaY * (e.deltaMode ? 16 : 1)))
@@ -453,10 +414,6 @@ M.addEventListener(
   { passive: false },
 )
 M.onpointerdown = e => {
-  if (state.S.userData.sunView) {
-    state.S.userData.sunView = false
-    draw()
-  }
   if (e.button > 1 || drag) return
   e.preventDefault()
   drag = { x: e.clientX, y: e.clientY, id: e.pointerId, pan: e.button === 1 || e.shiftKey }
