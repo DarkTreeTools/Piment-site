@@ -49,3 +49,5 @@ function renderIncidents() {
     }),
   )
 }
+
+export { incidentReporter, clearIncidents, report, incidents }

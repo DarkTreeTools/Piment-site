@@ -1,3 +1,4 @@
+import { T } from '../engine/math.js'
 // Shared, flat-coloured miniature kit. One geometry and one batch per silhouette.
 function propNoise(x, z, salt = 0) {
   let n =
@@ -266,3 +267,5 @@ const naturalProfiles = [
   ['Forêt de conifères', 2, 0x33755a, ['sapin', 'epinette', 'pin']],
   ['Forêt mixte', 2, 0x499954, ['bouleau', 'sapin', 'erable', 'epinette']],
 ]
+
+export { naturalProfiles, propNoise, buildTown, cityKit }

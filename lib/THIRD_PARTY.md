@@ -4,14 +4,14 @@ Les licences ci-dessous concernent les composants tiers. Les fichiers d’origin
 
 | Fichier | Composant | Licence et provenance |
 |---|---|---|
-| three.js | three.js r160 (révision embarquée, correctif non identifié) | [MIT](https://github.com/mrdoob/three.js/blob/r160/LICENSE) |
+| three.module.js et three.core.js | three.js r184 | [MIT](https://github.com/mrdoob/three.js/blob/r184/LICENSE) |
 | proj4.js | Proj4js 2.15.0 | [MIT](https://www.npmjs.com/package/proj4/v/2.15.0), texte dans le fichier |
 | delaunator.js | Delaunator 5.0.1 | [ISC](https://www.npmjs.com/package/delaunator/v/5.0.1), texte dans le fichier. Inclut les prédicats de robust-predicates (Unlicense). |
-| lerc.js et lerc-wasm.js | Esri LERC 4.0.4 | [Apache-2.0](https://www.npmjs.com/package/lerc/v/4.0.4), texte dans lerc.js. Le binaire WebAssembly est encodé en base64. |
+| lerc.js et lerc.wasm | Esri LERC 4.0.4 | [Apache-2.0](https://www.npmjs.com/package/lerc/v/4.0.4), texte dans lerc.js. Le binaire WebAssembly est chargé séparément. |
 | tz-lookup.js | tz-lookup 6.1.25 | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), [distribution](https://www.npmjs.com/package/tz-lookup/v/6.1.25) |
 | vector-tile.js | [@mapbox/vector-tile 2.0.4](https://www.npmjs.com/package/@mapbox/vector-tile/v/2.0.4) et [pbf 4.0.1](https://www.npmjs.com/package/pbf/v/4.0.1) regroupés localement | BSD-3-Clause pour chacun. Inclut la géométrie Mapbox (ISC, branche 1.1.x). |
 
-Les noms et versions proviennent des en-têtes et des constantes de distribution. Delaunator et le décodeur LERC ont été comparés aux paquets npm après retrait du préambule de licence ajouté. Le binaire LERC décodé correspond au fichier du paquet. Les versions exactes des dépendances intégrées aux fichiers minifiés ne sont pas toutes identifiables.
+Les noms et versions proviennent des en-têtes et des constantes de distribution. Les modules LERC et Proj4js encapsulent le format UMD. Les fichiers vector-tile et tz-lookup exportent désormais leurs fonctions. Le binaire LERC correspond au fichier du paquet. Les versions exactes des dépendances intégrées aux fichiers minifiés ne sont pas toutes identifiables.
 
 ## Mentions des distributions
 
@@ -19,7 +19,7 @@ Les noms et versions proviennent des en-têtes et des constantes de distribution
 
 The MIT License
 
-Copyright © 2010-2023 three.js authors
+Copyright © 2010-2026 three.js authors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -114,30 +114,3 @@ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-
-## robust-predicates
-
-This is free and unencumbered software released into the public domain.
-
-Anyone is free to copy, modify, publish, use, compile, sell, or
-distribute this software, either in source code form or as a compiled
-binary, for any purpose, commercial or non-commercial, and by any
-means.
-
-In jurisdictions that recognize copyright laws, the author or authors
-of this software dedicate any and all copyright interest in the
-software to the public domain. We make this dedication for the benefit
-of the public at large and to the detriment of our heirs and
-successors. We intend this dedication to be an overt act of
-relinquishment in perpetuity of all present and future rights to this
-software under copyright law.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
-IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
-OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
-ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
-OTHER DEALINGS IN THE SOFTWARE.
-
-For more information, please refer to <http://unlicense.org>

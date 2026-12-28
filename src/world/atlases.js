@@ -1,3 +1,15 @@
+import { replaceShader } from '../shaders.js'
+import { incidentReporter } from '../diagnostics.js'
+import { PI, tau, cos } from '../engine/math.js'
+import { services, network } from '../config.js'
+import { proj4 } from '../../lib/proj4.js'
+import { circumferenceM, mercatorZ } from '../geo.js'
+import { rad } from '../geo.js'
+import { createCanvas } from '../engine/context.js'
+import { requestData } from '../services.js'
+import { reachFlow, mainReaches } from './hydrology.js'
+import { Lerc, lercURL } from '../../lib/lerc.js'
+import { regionalManifest, regionalFile } from '../data.js'
 function cyclingProfile(groups, project, valid) {
   const bins = new Map(),
     samples = [],
@@ -86,13 +98,15 @@ function finishRoadMaterials(list) {
     list[m].onBeforeCompile = shader => {
       shader.vertexShader =
         'attribute vec3 roadInfo; attribute vec4 roadA,roadB; varying vec3 vRoad; varying vec4 ra,rb;\n' +
-        shader.vertexShader.replace(
+        replaceShader(
+          shader.vertexShader,
           '#include <begin_vertex>',
           '#include <begin_vertex>\nvRoad=roadInfo;ra=roadA;rb=roadB;',
         )
       shader.fragmentShader =
         'varying vec3 vRoad; varying vec4 ra,rb;\n' +
-        shader.fragmentShader.replace(
+        replaceShader(
+          shader.fragmentShader,
           '#include <color_fragment>',
           `
  #include <color_fragment>
@@ -123,17 +137,14 @@ async function northAtlas(cx, cy, s, w, d, minWidth) {
     lat = v => (180 / PI) * Math.atan(Math.sinh(tau * (0.5 - cy - ((v - 0.5) * d) / s)))
   const bounds = [lon(0), lat(1), lon(1), lat(0)]
   if (bounds[0] > -50 || bounds[2] < -180 || bounds[1] > 84 || bounds[3] < 5) return null
-  const nalURL =
-    'https://tiledimageservices7.arcgis.com/oF9CDB4lUYF7Um9q/arcgis/rest/services/NA_NALCMS_landcover_2020v2_30m/ImageServer'
-  const rivers =
-    'https://services1.arcgis.com/V0HKtaD602PKtWJz/arcgis/rest/services/HydroRIVERS_NA/FeatureServer/29'
-  const lakes =
-    'https://services5.arcgis.com/caWDr9qv9f34KIAZ/arcgis/rest/services/HydroLAKES_Polygons/FeatureServer/0'
+  const nalURL = services.cover.url
+  const rivers = services.rivers.url
+  const lakes = services.lakes.url
   const projection = proj4(
     'EPSG:4326',
     '+proj=laea +lat_0=45 +lon_0=-100 +x_0=0 +y_0=0 +ellps=WGS84 +units=m +no_defs',
   )
-  const span = (Math.max(w, d) / s) * 40075017 * cos(lat(0.5) * rad)
+  const span = (Math.max(w, d) / s) * circumferenceM * cos(lat(0.5) * rad)
   let z = Math.max(0, Math.min(10, Math.floor(Math.log2((30720 * 680) / span)))),
     res = 30720 / 2 ** z
   function pixel(u, v) {
@@ -148,7 +159,7 @@ async function northAtlas(cx, cy, s, w, d, minWidth) {
       let [x, y] = pixel(i / 16, j / 16)
       keys.add(Math.floor(x / 256) + ',' + Math.floor(y / 256))
     }
-  const hydroCanvas = document.createElement('canvas')
+  const hydroCanvas = createCanvas()
   hydroCanvas.width = hydroCanvas.height = 1024
   const reaches = []
   const streamCanvas = hydroCanvas.cloneNode(false),
@@ -199,7 +210,7 @@ async function northAtlas(cx, cy, s, w, d, minWidth) {
         for (let i = 0; i < path.length; i++) {
           let [L, A] = path[i],
             x = (((L / 360 + 0.5 - cx) * s) / w + 0.5) * 1024,
-            y = (((0.5 - Math.asinh(Math.tan(A * rad)) / tau - cy) * s) / d + 0.5) * 1024
+            y = (((mercatorZ(A * rad) - cy) * s) / d + 0.5) * 1024
           if (i) {
             brush.lineTo(x, y)
             if (!isLake) segments.push([last[0], last[1], x, y])
@@ -237,7 +248,7 @@ async function northAtlas(cx, cy, s, w, d, minWidth) {
     await Lerc.load({ locateFile: () => lercURL })
     let jobs = Array.from(keys)
     await Promise.all(
-      Array.from({ length: 5 }, async () => {
+      Array.from({ length: network.tileWorkers }, async () => {
         while (jobs.length) {
           let key = jobs.pop(),
             [x, y] = key.split(',')
@@ -334,74 +345,6 @@ async function northAtlas(cx, cy, s, w, d, minWidth) {
 }
 
 // Cartographic selection, independent of the estimated line width.
-function mainReaches(features) {
-  const byId = new Map(),
-    keep = new Set()
-  for (let f of features) {
-    const a = f.attributes
-    byId.set(Number(a.HYRIV_ID), a)
-    const order = Number(a.ORD_STRA) || 0,
-      flow = Number(a.DIS_AV_CMS) || 0,
-      area = Number(a.UPLAND_SKM) || 0
-    const main = Number(a.ORD_CLAS) === 1
-    if (order >= 4 || flow >= 10 || (main && (order >= 3 || flow >= 2 || area >= 250)))
-      keep.add(Number(a.HYRIV_ID))
-  }
-  // Follow each retained reach downstream in the loaded area, including narrow links.
-  for (let id of keep) {
-    let a = byId.get(id),
-      next = Number(a?.NEXT_DOWN)
-    if (next > 0 && byId.has(next) && !keep.has(next)) keep.add(next)
-  }
-  return keep
-}
-
-function reachFlow(features) {
-  const byId = new Map(),
-    upstream = new Map()
-  for (const f of features) {
-    const a = f.attributes,
-      id = Number(a.HYRIV_ID),
-      next = Number(a.NEXT_DOWN)
-    byId.set(id, f)
-    if (next > 0) {
-      if (!upstream.has(next)) upstream.set(next, [])
-      upstream.get(next).push(f)
-    }
-  }
-  function ends(f) {
-    const paths = f?.geometry?.paths || []
-    return paths.flatMap(p => (p.length > 1 ? [p[0], p.at(-1)] : []))
-  }
-  return f => {
-    const a = f.attributes,
-      q = a.DIS_AV_CMS
-    // A bounded artistic velocity, not a conversion of discharge to m/s.
-    const speed =
-      q == null || !Number.isFinite(+q) || +q < 0
-        ? 1
-        : 0.82 + 0.36 * Math.min(1, Math.log10(1 + Number(q)) / 4)
-    const own = ends(f),
-      down = ends(byId.get(Number(a.NEXT_DOWN)))
-    const links = down.length ? down : (upstream.get(Number(a.HYRIV_ID)) || []).flatMap(ends)
-    let sign = 1,
-      verified = false
-    if (own.length && links.length) {
-      const first = own[0],
-        last = own.at(-1),
-        c = Math.cos((first[1] * Math.PI) / 180)
-      const dist = p => Math.min(...links.map(b => Math.hypot((p[0] - b[0]) * c, p[1] - b[1])))
-      const x = dist(first),
-        y = dist(last)
-      if (Math.min(x, y) < 0.001 && Math.abs(x - y) > 1e-6) {
-        verified = true
-        sign = (down.length ? x < y : x > y) ? -1 : 1
-      }
-    }
-    return { speed, sign, verified }
-  }
-}
-
 async function biomeAtlas(cx, cy, s, w, d, privateMode = false) {
   const logIncident = incidentReporter()
   const { atlasNames: names, atlasKeys: tiles } = privateMode
@@ -428,7 +371,7 @@ async function biomeAtlas(cx, cy, s, w, d, privateMode = false) {
           let img = new Image()
           img.src = regionalFile('atlas', key, '_' + i + '.png')
           await img.decode()
-          let c = document.createElement('canvas')
+          let c = createCanvas()
           c.width = W
           c.height = H
           let ctx = c.getContext('2d')
@@ -482,16 +425,5 @@ async function biomeAtlas(cx, cy, s, w, d, privateMode = false) {
   }
   return { sample, summary, counts }
 }
-let importNumber = 0
-async function openLocal(xml) {
-  clearIncidents()
-  let id = ++importNumber
-  loadRide(xml)
-  let rev = revision
-  try {
-    let land = await buildLand(xml, true)
-    if (id === importNumber && revision === rev && land.available) loadRide(xml, land)
-  } catch (err) {
-    if (id === importNumber) report('Terrain local', err)
-  }
-}
+
+export { finishRoadMaterials, northAtlas, biomeAtlas, cyclingProfile }

@@ -1,3 +1,9 @@
+import { naturalProfiles, buildTown, propNoise } from './town.js'
+import { T, tau, V } from '../engine/math.js'
+import { replaceShader } from '../shaders.js'
+import { fastTerrain, lightMode } from '../engine/context.js'
+import { varyFinish } from '../engine/atmosphere.js'
+import { vegetation as PIMENT_PROPS } from '../config.js'
 function naturalType(tags) {
   const key = tags.natural || tags.subclass || tags.landuse || tags.class
   if (key === 'wood' || key === 'forest') {
@@ -102,7 +108,8 @@ function naturalMaterial(material, mask, width, height, spanX, spanZ, landColors
     if (!shader.vertexShader.includes('varying vec3 groundPos;')) {
       shader.vertexShader =
         'varying vec3 groundPos;\n' +
-        shader.vertexShader.replace(
+        replaceShader(
+          shader.vertexShader,
           '#include <begin_vertex>',
           '#include <begin_vertex>\ngroundPos=position*.045;',
         )
@@ -116,7 +123,8 @@ function naturalMaterial(material, mask, width, height, spanX, spanZ, landColors
     shader.uniforms.naturalSpan = { value: new T.Vector2(spanX, spanZ) }
     shader.fragmentShader =
       'uniform bool fastTerrain;uniform sampler2D habitatColors,habitatPatterns;uniform vec2 naturalGrid;uniform sampler2D naturalMask;uniform vec2 naturalSpan;\n' +
-      shader.fragmentShader.replace(
+      replaceShader(
+        shader.fragmentShader,
         '#include <color_fragment>',
         `#include <color_fragment>
       vec2 habitatUV=groundPos.xz/naturalSpan+.5;
@@ -683,3 +691,5 @@ function miniBatch(parent, items, scale, near = false) {
     parent.add(m)
   }
 }
+
+export { naturalType, naturalMaterial, miniBatch, miniModel }

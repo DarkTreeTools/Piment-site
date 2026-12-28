@@ -45,18 +45,21 @@
     <strong style="color: #fffefa; text-shadow: 0 1px 5px #163438b0">🌶️ Piment</strong>
     <div>
       <button id="importer" aria-haspopup="dialog" title="Choisir entre mode privé et carte enrichie">
-        ↑ Importer un GPX
+        ↑ Importer un parcours
       </button>
       <button id="create">＋ Créer une ride</button>
     </div>
   </header>
   <dialog id="importOptions" aria-labelledby="importTitle">
     <h2 id="importTitle">Importer un GPX</h2>
-    <p>Le fichier est lu dans votre navigateur. Choisissez comment créer la carte.</p>
+    <p>
+      Vous pouvez aussi déposer un GPX, TCX ou KML sur la carte. Il est lu dans votre navigateur. Choisissez
+      comment créer la carte.
+    </p>
     <button id="choosePrivate" autofocus>Mode privé</button>
     <p>
-      Le tracé reste sur cet appareil. Relief intégré ou estimé à partir du GPX, sans requête cartographique
-      ni recalage sur les routes.
+      Le tracé reste sur cet appareil. Relief intégré ou estimé à partir du fichier, sans requête
+      cartographique ni recalage sur les routes.
     </p>
     <button id="chooseOnline">Carte enrichie</button>
     <p>
@@ -66,9 +69,17 @@
     <a href="credits.html" target="_blank" rel="noopener noreferrer">Confidentialité et sources</a>
     <button id="cancelImport">Annuler</button>
   </dialog>
-  <input type="file" hidden id="file" accept=".gpx,application/gpx+xml" />
+  <input type="file" hidden id="file" accept=".gpx,.tcx,.kml,application/gpx+xml" />
   <div id="notice" role="status" hidden></div>
-  <div id="map">
+  <div
+    id="map"
+    tabindex="0"
+    role="region"
+    aria-label="Carte 3D. Flèches pour tourner et incliner, plus et moins pour zoomer, touche Origine pour réinitialiser."
+  >
+    <button id="exportMap" title="Enregistrer la carte en PNG" aria-label="Enregistrer la carte en PNG">
+      PNG
+    </button>
     <button id="expand" aria-label="Plein écran" title="Plein écran" aria-pressed="false">
       <svg
         viewBox="0 0 20 20"
@@ -164,7 +175,7 @@
   <aside>
     <div id="card">
       <small
-        >Vélo de route · GPX ·
+        >Vélo de route · Parcours ·
         <a href="credits.html" target="_blank" rel="noopener noreferrer">Sources</a></small
       >
       <h1>Aucun parcours</h1>
@@ -178,7 +189,7 @@
         title="Envoie les positions approximatives des ponts inconnus à Overpass et les identifiants à Wikidata lors du prochain import"
         ><input type="checkbox" style="width: auto; margin: 0" id="bridgeLookup" /> Ponts OSM+</label
       >
-      <div id="terrain"><p>Importez un fichier GPX pour générer la carte 3D du parcours.</p></div>
+      <div id="terrain"><p>Importez un GPX, TCX ou KML pour générer la carte 3D du parcours.</p></div>
       <p id="when"></p>
       <details style="font-size: 13px; margin-top: -8px; cursor: pointer">
         <summary id="sunText"></summary>
@@ -201,7 +212,7 @@
           <i>AL</i><i style="background: #adddec">JB</i><i style="background: #dfcafc">MJ</i
           ><i style="background: #adebc7">+2</i>
         </div>
-        <b id="count">5 / 8 cyclistes</b>
+        <b id="count">Démo · 5 / 8 cyclistes</b>
       </article>
       <button class="main" id="join">Rejoindre la ride　→</button>
     </div>
@@ -218,28 +229,5 @@
       </button>
     </form>
   </aside>
-  <script src="lib/delaunator.js"></script>
-  <script src="lib/proj4.js"></script>
-  <script src="lib/lerc.js"></script>
-  <script src="lib/lerc-wasm.js"></script>
-  <script src="lib/three.js"></script>
-  <script src="lib/tz-lookup.js"></script>
-  <script src="lib/vector-tile.js"></script>
-  <script src="data/relief-quebec-v1.js"></script>
-  <script src="data/ephemeris.js"></script>
-  <script src="src/diagnostics.js"></script>
-  <script src="src/data.js"></script>
-  <script src="src/viewer.js"></script>
-  <script src="src/sky.js"></script>
-  <script src="src/ride.js"></script>
-  <script src="src/scenery.js"></script>
-  <script src="src/land.js"></script>
-  <script src="src/town.js"></script>
-  <script src="src/vegetation.js"></script>
-  <script src="src/farm.js"></script>
-  <script src="src/urban.js"></script>
-  <script src="src/routing.js"></script>
-  <script src="src/roads.js"></script>
-  <script src="src/bridges.js"></script>
-  <script src="src/atlases.js"></script>
+  <script type="module" src="src/main.js"></script>
 </html>

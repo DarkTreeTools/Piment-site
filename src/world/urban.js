@@ -1,8 +1,14 @@
+import { createCanvas } from '../engine/context.js'
+import { propNoise, cityKit } from './town.js'
+import { modelAssetScale, T } from '../engine/math.js'
+import { vegetation as PIMENT_PROPS } from '../config.js'
+import { replaceShader } from '../shaders.js'
+import { miniModel, miniBatch } from './vegetation.js'
 // Miniature neighbourhoods. Plot widths are tied to the building kit, not metres.
 function urbanPaint(hd, w, d, nx, nz, cover, use, at, list, roads, courts) {
   const span = 4096,
     px = span / Math.max(w, d)
-  const cv = document.createElement('canvas')
+  const cv = createCanvas()
   cv.width = Math.round(w * px)
   cv.height = Math.round(d * px)
   const c = cv.getContext('2d'),
@@ -22,7 +28,7 @@ function urbanPaint(hd, w, d, nx, nz, cover, use, at, list, roads, courts) {
     )
   const base = ['#b6c881', '#b8c392', '#c4c3a8', '#bdc099', '#c5c0ae', '#bcbab4', '#afb9b6', '#b2c692']
   const map = (x, z) => Math.floor((z / d + 0.5) * nz) * nx + Math.floor((x / w + 0.5) * nx)
-  const mask = document.createElement('canvas')
+  const mask = createCanvas()
   mask.width = nx
   mask.height = nz
   let mc = mask.getContext('2d')
@@ -224,7 +230,7 @@ function urbanPaint(hd, w, d, nx, nz, cover, use, at, list, roads, courts) {
   tex.flipY = false
   tex.anisotropy = 4
   // Continuous road coverage, independent of land use and garden paint.
-  const rc = document.createElement('canvas')
+  const rc = createCanvas()
   rc.width = cv.width
   rc.height = cv.height
   const ctx = rc.getContext('2d')
@@ -260,7 +266,8 @@ function urbanPaint(hd, w, d, nx, nz, cover, use, at, list, roads, courts) {
     shader.uniforms.cityBlend = mix
     shader.fragmentShader =
       'uniform sampler2D streetMask; uniform sampler2D cityAtlas; uniform vec2 citySpan; uniform float cityBlend;\n' +
-      shader.fragmentShader.replace(
+      replaceShader(
+        shader.fragmentShader,
         '#include <roughnessmap_fragment>',
         `
   vec2 cityUV=groundPos.xz/citySpan+.5;
@@ -925,27 +932,5 @@ function townInfo(hd) {
     ' secteurs avec données de bâti. Les autres emplacements et les styles sont illustratifs. Densité locale estimée selon le bâti, les rues et la population disponible.<br><a href="Collection.html" target="_blank" rel="noopener">Collection 3D</a></details>'
   )
 }
-function landmarkMenu(t) {
-  let select = document.createElement('select')
-  select.style.cssText =
-    'max-width:100%;font:600 13px system-ui;padding:9px;border-radius:12px;margin:5px 0;color:#153e3e;background:#fffcf2'
-  select.add(new Option('Explorer les repères · ' + t.pins.length, ''))
-  for (let [i, p] of t.pins.entries())
-    select.add(new Option((p.label || p.model) + (p.label ? ' · ' + p.model : ''), i))
-  select.onchange = () => {
-    if (!select.value) return
-    let p = t.pins[+select.value]
-    target.set(p.x, p.y, p.z)
-    pitch = p.height != null ? 0.85 : 0.62
-    angle = -0.42
-    zoom =
-      roadBase() /
-      (p.span
-        ? Math.max(0.85, p.span * 1.6)
-        : p.height != null
-          ? 0.72
-          : Math.max(1.42, 560 * detailSpec.unit))
-    draw()
-  }
-  return select
-}
+
+export { townGrid, townInfo }

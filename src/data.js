@@ -1,3 +1,4 @@
+import { incidentReporter } from './diagnostics.js'
 // Regional datasets (Québec) served next to the page and fetched on demand.
 // data/manifest.json lists the available tiles:
 //  - atlasNames  : bioclimatic domain names (index = pixel value)
@@ -18,3 +19,5 @@ function regionalManifest() {
     }))
 }
 const regionalFile = (folder, key, suffix) => 'data/' + folder + '/' + key.replace(',', '_') + suffix
+
+export { regionalManifest, regionalFile }

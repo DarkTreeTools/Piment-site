@@ -1,5 +1,10 @@
-const valLocal = 'http://127.0.0.1:8002',
-  valDemo = 'https://valhalla1.openstreetmap.de'
+import { services, network as limits } from '../config.js'
+import { request, requestData } from '../services.js'
+import { report, incidentReporter } from '../diagnostics.js'
+import { earthRadiusM } from '../geo.js'
+import { TileReader, BinaryReader } from '../../lib/vector-tile.js'
+const valLocal = services.valLocal.url,
+  valDemo = services.valDemo.url
 function decodeRoadShape(encoded) {
   if (typeof encoded !== 'string') throw Error('Géométrie absente')
   let i = 0,
@@ -29,8 +34,8 @@ function decodeRoadShape(encoded) {
 }
 async function matchBike(groups, host, current = () => true) {
   if (host === valLocal) {
-    let status = await fetch(host + '/status', {
-      signal: AbortSignal.timeout(1200),
+    let status = await request(host + '/status', {
+      timeoutMs: limits.localMs,
       credentials: 'omit',
       redirect: 'error',
     }).then(r => r.json())
@@ -69,14 +74,14 @@ async function matchBike(groups, host, current = () => true) {
         ],
       },
     }
-    let r = await fetch(host + '/trace_attributes', {
+    let r = await request(host + '/trace_attributes', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...(host === valDemo ? { 'X-Client-Id': 'Piment-cyclisme-prototype' } : {}),
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(35000),
+      timeoutMs: limits.matchMs,
       credentials: 'omit',
       redirect: 'error',
       referrerPolicy: 'no-referrer',
@@ -179,141 +184,7 @@ function valNetwork(match, X, Z, cx, cy, s, unit, w, d) {
       }
     : null
 }
-function bridgePicker(net) {
-  let menu = document.createElement('select'),
-    audit = net.bridgeAudit,
-    choices = []
-  menu.style.cssText =
-    'width:auto;max-width:100%;background:#fffdf4;color:#163b39;border-radius:18px;padding:9px 12px;font:600 14px system-ui'
-  let count = net.decks.length,
-    review = audit?.review || 0
-  menu.add(
-    new Option(
-      count +
-        ' pont' +
-        (count === 1 ? '' : 's') +
-        ' détecté' +
-        (count === 1 ? '' : 's') +
-        (review ? ' · ' + review + ' à vérifier' : '') +
-        (!audit || audit.unknownMetres || net.missing || net.remaining || net.ratio < 0.999
-          ? ' · couverture partielle'
-          : ''),
-      '-1',
-    ),
-  )
-  for (let d of net.decks.slice().sort((a, b) => b.at(-1).s - a.at(-1).s)) {
-    let name =
-      {
-        beam: 'Poutres',
-        truss: 'Treillis',
-        suspension: 'Suspendu',
-        arch: 'Arc',
-        'cable-stayed': 'Haubans',
-        'simple-suspension': 'Suspendu',
-      }[d.model] || 'Poutres'
-    menu.add(
-      new Option(
-        name +
-          ' · ' +
-          Math.round(d.at(-1).s / net.unit) +
-          ' m' +
-          (d.detectedBy === 'water' ? ' · estimé' : ''),
-        choices.length,
-      ),
-    )
-    choices.push(d)
-  }
-  for (let p of audit?.pending || []) {
-    menu.add(new Option('À vérifier · eau sur ' + Math.round(p.length) + ' m', choices.length))
-    choices.push(p)
-  }
-  menu.onchange = () => {
-    let d = choices[+menu.value]
-    if (!d) return
-    let span = 0
-    if (Array.isArray(d)) {
-      span = d.at(-1).s
-      target.copy(d[Math.floor(d.length / 2)])
-      angle = Math.atan2(d[0].z - d.at(-1).z, d.at(-1).x - d[0].x) + 0.38
-    } else target.set(d.x * net.unit, 0, d.z * net.unit)
-    pitch = 0.58
-    zoom = roadBase() / Math.max(280 * net.unit, span * 1.45)
-    draw()
-  }
-  return menu
-}
-
-function bikeControls(el, xml, land) {
-  let net = land?.network,
-    box = document.createElement('div')
-  box.style.cssText = 'padding:8px 0;line-height:1.4'
-  let label = document.createElement('strong')
-  label.textContent = net?.source
-    ? 'Valhalla ' + net.source + ' · Vélo de route · © OpenStreetMap'
-    : net?.roads.length
-      ? 'OpenStreetMap · ' + Math.round(net.ratio * 100) + ' % du trajet associé au réseau'
-      : 'Guide GPX seul · Aucune chaussée cartographiée'
-  if (net?.remaining) label.textContent += ' · Connexions manquantes : ' + net.remaining
-  if (land?.hd?.userData.towns?.pins?.length) box.append(landmarkMenu(land.hd.userData.towns))
-  if (net?.decks) box.append(bridgePicker(net))
-  if (land?.hd?.userData.scenery?.pins.length) {
-    const places = landmarkMenu(land.hd.userData.scenery)
-    places.options[0].text = 'Chutes et ponts hors parcours'
-    box.append(places)
-  }
-  box.append(label)
-  if (net?.previews) label.textContent += ' · Raccords simulés non vérifiés : ' + net.previews
-  for (let [a, b, preview] of net?.unverified || []) {
-    let warning = document.createElement('div')
-    warning.style.cssText = 'background:#fff0d6;padding:8px;color:#804000;border-radius:8px'
-    warning.textContent =
-      'Du km ' +
-      fmt(a / 1000) +
-      ' au km ' +
-      fmt(b / 1000) +
-      (preview
-        ? ' · Raccord simulé. Route et accès vélo non vérifiés.'
-        : ' · Liaison cartographique OSM. Passage à vélo non confirmé par Valhalla.')
-    box.append(warning)
-  }
-  if (net?.paths?.length) {
-    let names = [
-        'Autres routes',
-        'Rues locales',
-        'Routes secondaires',
-        'Routes principales',
-        'Boulevards',
-        'Autoroutes',
-        'Pistes cyclables',
-        'Chemins non asphaltés',
-      ],
-      stats = new Map()
-    for (let line of net.paths) stats.set(line.style, (stats.get(line.style) || 0) + line.at(-1).s / net.unit)
-    let key = document.createElement('details'),
-      summary = document.createElement('summary')
-    summary.textContent = 'Distance par type de voie'
-    key.append(summary)
-    for (let [type, m] of [...stats].sort((a, b) => b[1] - a[1])) {
-      let item = document.createElement('div')
-      item.textContent = names[type] + ' · ' + fmt(m / 1000) + ' km'
-      key.append(item)
-    }
-    let text = document.createElement('small')
-    text.textContent = 'Longueur cartographiée, tronçons communs comptés une seule fois.'
-    key.append(text)
-    box.append(key)
-  }
-  let note = document.createElement('small')
-  note.textContent =
-    net?.source === 'public'
-      ? 'Valhalla public · Coordonnées seules, sans heure ni altitude.'
-      : net?.source
-        ? 'Traitement Valhalla local.'
-        : 'Valhalla indisponible ou trajet non reconnu.'
-  box.append(note)
-  el.append(box)
-}
-async function automaticBike(groups, current) {
+async function automaticBike(groups, current, progress) {
   let key
   try {
     let data = JSON.stringify(groups.map(g => g.map(p => [p.lat, p.lon])))
@@ -326,8 +197,9 @@ async function automaticBike(groups, current) {
   }
   for (let host of [valLocal, valDemo]) {
     if (!current()) return null
-    $('loadStep').textContent =
-      host === valLocal ? 'Valhalla local · Vélo de route…' : 'Valhalla public · Envoi des coordonnées…'
+    progress(
+      host === valLocal ? 'Valhalla local · Vélo de route…' : 'Valhalla public · Envoi des coordonnées…',
+    )
     try {
       let result = await matchBike(groups, host, current)
       if (key && !result.parts.some(p => p.remaining))
@@ -349,7 +221,7 @@ async function repairBikeGaps(part, host, current) {
   const { points, edges } = part,
     walk = []
   const distance = (a, b) =>
-    6371000 * Math.hypot(a.lat - b.lat, (a.lon - b.lon) * Math.cos((a.lat + b.lat) * 0.5))
+    earthRadiusM * Math.hypot(a.lat - b.lat, (a.lon - b.lon) * Math.cos((a.lat + b.lat) * 0.5))
   let repairs = 0,
     attempts = 0,
     remaining = 0
@@ -371,14 +243,14 @@ async function repairBikeGaps(part, host, current) {
             costing_options: { bicycle: { bicycle_type: 'Road' } },
             directions_type: 'none',
           }
-          let res = await fetch(host + '/route', {
+          let res = await request(host + '/route', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               ...(host === valDemo ? { 'X-Client-Id': 'Piment-cyclisme-prototype' } : {}),
             },
             body: JSON.stringify(body),
-            signal: AbortSignal.timeout(12000),
+            timeoutMs: limits.repairMs,
             credentials: 'omit',
             redirect: 'error',
             referrerPolicy: 'no-referrer',
@@ -506,7 +378,7 @@ async function streetGraph(groups, template, X, Z, cx, cy, s, unit, geometryOnly
   let list = [...needed].slice(0, limit),
     missing = needed.size - list.length
   await Promise.all(
-    Array.from({ length: 5 }, async () => {
+    Array.from({ length: limits.tileWorkers }, async () => {
       while (list.length) {
         let [i, j] = list.pop().split(',').map(Number)
         try {
@@ -946,7 +818,7 @@ async function completeMappedRoads(mapped, matched, groups, template, X, Z, cx, 
 }
 
 // Visual-only infill, bounded to one short gap within a single GPX segment.
-function previewConnector(start, end, guide, unit = 1) {
+function previewConnector(start, end, guide) {
   if (!start || !end || start.point === end.point) return null
   const a = start.point,
     b = end.point,
@@ -1028,3 +900,5 @@ function fillTileGaps(mapped) {
 
 // Distance to the union of travelled segments. Cut the terrain and pavement
 // together so a junction has one surface even when several paths meet.
+
+export { valNetwork, streetGraph, completeMappedRoads, automaticBike }

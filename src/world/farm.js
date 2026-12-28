@@ -1,3 +1,14 @@
+import { createCanvas } from '../engine/context.js'
+import { propNoise } from './town.js'
+import { vegetation as PIMENT_PROPS, services, network } from '../config.js'
+import { miniBatch } from './vegetation.js'
+import { modelAssetScale, T } from '../engine/math.js'
+import { replaceShader } from '../shaders.js'
+import { incidentReporter } from '../diagnostics.js'
+import { request } from '../services.js'
+import { Lerc, lercURL } from '../../lib/lerc.js'
+import { regionalManifest, regionalFile } from '../data.js'
+import { mercatorZ } from '../geo.js'
 // Parcel coordinates in the same horizontal plane as the road mesh.
 function farmLandscape(scene, hd, w, d, nx, nz, cover, hints, clear, network, atlas, labels, faceStreet) {
   const plots = new Map(),
@@ -41,7 +52,7 @@ function farmLandscape(scene, hd, w, d, nx, nz, cover, hints, clear, network, at
     }
   }
   if (!plots.size && !fields.length) return
-  const detail = document.createElement('canvas'),
+  const detail = createCanvas(),
     scale = 4
   detail.width = nx * scale
   detail.height = nz * scale
@@ -330,7 +341,7 @@ function farmLandscape(scene, hd, w, d, nx, nz, cover, hints, clear, network, at
       gain = 0.96 + (0.08 * v) / 200
     return [16, 8, 0].map(n => Math.round(((rgb >> n) & 255) * gain))
   }
-  const low = document.createElement('canvas')
+  const low = createCanvas()
   low.width = nx
   low.height = nz
   const cache = new Map()
@@ -353,7 +364,7 @@ function farmLandscape(scene, hd, w, d, nx, nz, cover, hints, clear, network, at
     id /= 20
     let key = [id, angle, Math.round(v / 25)].join('/')
     if (!patterns.has(key)) {
-      let stripe = document.createElement('canvas')
+      let stripe = createCanvas()
       stripe.width = stripe.height = 10
       let brush = stripe.getContext('2d')
       brush.fillStyle = 'rgb(' + tint(id, v).join(',') + ')'
@@ -390,7 +401,7 @@ function farmLandscape(scene, hd, w, d, nx, nz, cover, hints, clear, network, at
   tex.magFilter = T.LinearFilter
   tex.minFilter = T.LinearMipmapLinearFilter
 
-  const roads = document.createElement('canvas')
+  const roads = createCanvas()
   roads.width = roads.height = 1024
   let brush = roads.getContext('2d')
   for (let [x, z] of drive) brush.fillRect((x / w + 0.5) * 1024 - 1, (z / d + 0.5) * 1024 - 1, 2, 2)
@@ -406,7 +417,8 @@ function farmLandscape(scene, hd, w, d, nx, nz, cover, hints, clear, network, at
     shader.uniforms.farmExtent = { value: new T.Vector2(w, d) }
     shader.fragmentShader =
       'uniform sampler2D farmMap,farmRoad; uniform vec2 farmExtent;\n' +
-      shader.fragmentShader.replace(
+      replaceShader(
+        shader.fragmentShader,
         'vec2 uvSoil=groundPos.xz;',
         `
  vec2 uvSoil=groundPos.xz;
@@ -449,9 +461,7 @@ async function fieldAtlas(cx, cy, s, w, d, local, privateMode = false) {
   const crop = new Uint8Array(nx * nz),
     sources = []
   async function raster(us) {
-    let root = us
-      ? 'https://pdi.scinet.usda.gov/image/rest/services/CDL_WM/ImageServer'
-      : 'https://www.agr.gc.ca/imagery-images/rest/services/annual_crop_inventory/2024/ImageServer'
+    let root = us ? services.usda.url : services.aac.url
     let p = new URLSearchParams({
       bbox: [west, south, east, north].join(','),
       bboxSR: 4326,
@@ -464,10 +474,10 @@ async function fieldAtlas(cx, cy, s, w, d, local, privateMode = false) {
       f: 'image',
     })
     if (us) p.set('time', Date.UTC(2024, 0, 1))
-    let res = await fetch(root + '/exportImage?' + p, {
+    let res = await request(root + '/exportImage?' + p, {
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
-      signal: AbortSignal.timeout(2600),
+      timeoutMs: network.cropMs,
     })
     if (!res.ok) throw Error('HTTP ' + res.status)
     let bytes = await res.arrayBuffer()
@@ -538,7 +548,7 @@ async function fieldAtlas(cx, cy, s, w, d, local, privateMode = false) {
   async function read() {
     const order = tiles.splice(0).reverse()
     const downloads = order.map(([, , key]) =>
-      fetch(regionalFile('fields', key, '.bin'))
+      request(regionalFile('fields', key, '.bin'))
         .then(r => {
           if (!r.ok) throw Error('HTTP ' + r.status)
           return r.arrayBuffer()
@@ -584,7 +594,7 @@ async function fieldAtlas(cx, cy, s, w, d, local, privateMode = false) {
         for (let ring of rings)
           for (let j = 0; j < ring.length; j += 2) {
             ring[j] = (0.5 + ring[j] / 360 - cx) * s
-            ring[j + 1] = (0.5 - Math.asinh(Math.tan((ring[j + 1] * Math.PI) / 180)) / (2 * Math.PI) - cy) * s
+            ring[j + 1] = (mercatorZ((ring[j + 1] * Math.PI) / 180) - cy) * s
           }
         fields.push({ kind, rings })
       }
@@ -626,7 +636,7 @@ function parcelGrid(atlas, nx, nz, w, d) {
   const labels = new Int32Array(nx * nz),
     { fields } = atlas
   if (!fields.length) return labels
-  let cv = document.createElement('canvas')
+  let cv = createCanvas()
   cv.width = nx
   cv.height = nz
   let ctx = cv.getContext('2d')
@@ -818,3 +828,5 @@ function osmFieldEdges(nx, nz) {
 }
 
 // One district per 10x10 land cells; accumulate street headings modulo 90 degrees.
+
+export { fieldAtlas, osmFieldEdges, parcelGrid, farmLandscape }

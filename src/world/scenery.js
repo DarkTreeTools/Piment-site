@@ -1,80 +1,12 @@
-let revision = 0
-function setupLand(xml, land) {
-  const rev = ++revision,
-    el = $('terrain')
-  if (!land || land.local || land.privateMode) {
-    el.innerHTML =
-      '<small id="reliefState" role="status">Mode hors ligne · relief du parcours uniquement.</small>'
-    if (land) {
-      $('detail').firstChild.textContent = land.valid
-        ? 'Relief estimé à partir du GPX '
-        : 'Sans altitude · sol plat '
-      el.insertAdjacentHTML('afterbegin', land.bio + '<div>' + land.notes + '</div>')
-    }
-    if (land?.privateMode) {
-      $('reliefState').textContent = 'Aucun service cartographique interrogé.'
-      return
-    }
-    bikeControls(el, xml, land)
-    return
-  }
-  $('detail').firstChild.textContent =
-    'Terrain ×' + fmt(reliefChoice) + ' · Profil GPX ' + (land.valid ? '(D+ brut)' : 'sans altitude') + ' '
-  el.innerHTML =
-    '<b></b><div></div><small>Relief simplifié · <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen / AWS</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://openmaptiles.org/">OpenMapTiles</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></small><button>🌳 Affiner les forêts</button><small>Envoie les limites de la carte à Overpass (OSM).</small><button>Retour hors ligne</button>'
-  el.firstChild.textContent = land.place || 'Paysage du parcours'
-  el.children[1].textContent = land.notes
-  el.lastChild.onclick = () => openLocal(xml)
-  el.children[3].onclick = async function () {
-    const logIncident = incidentReporter()
-    this.disabled = true
-    let msg = this.nextSibling
-    msg.textContent = 'Recherche…'
-    let box = land.box
-    try {
-      let q =
-        '[out:json][timeout:12];(way["natural"="wood"]["leaf_type"](' +
-        box +
-        ');way["landuse"="forest"]["leaf_type"](' +
-        box +
-        '););out geom 1000;'
-      let data = await requestData(
-        'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(q),
-      ).then(r => r.json())
-      let names = [
-        ...new Set(
-          land
-            .refine(data.elements)
-            .map(
-              o =>
-                ({ broadleaved: 'feuillus', needleleaved: 'conifères', mixed: 'forêt mixte' })[
-                  o.tags.leaf_type
-                ],
-            )
-            .filter(Boolean),
-        ),
-      ]
-      msg.textContent = names.length
-        ? 'Types cartographiés dans le secteur : ' + names.join(', ')
-        : 'Aucun type identifié ici. Les arbres restent symboliques.'
-    } catch (error) {
-      logIncident('Overpass', error)
-      msg.textContent = 'Service forestier indisponible.'
-      this.disabled = false
-    }
-  }
-  el.insertAdjacentHTML('beforeend', land.bio)
-  bikeControls(el, xml, land)
-}
-async function requestData(url) {
-  let r = await fetch(url, {
-    credentials: 'omit',
-    referrerPolicy: 'no-referrer',
-    signal: AbortSignal.timeout(20000),
-  })
-  if (!r.ok) throw Error('HTTP ' + r.status)
-  return r
-}
+import { mercatorZ } from '../geo.js'
+import { V, T, tau, modelAssetScale } from '../engine/math.js'
+import { bridgeFrames } from './bridges.js'
+import { createCanvas } from '../engine/context.js'
+import { vegetation as PIMENT_PROPS, services } from '../config.js'
+import { miniBatch } from './vegetation.js'
+import { replaceShader } from '../shaders.js'
+import { bundledElevation } from '../../data/relief-quebec-v1.js'
+import { requestData } from '../services.js'
 // Regional OpenStreetMap extract, ODbL, waterway=waterfall (centre for ways).
 const mappedFalls = [
   [46.8907506, -71.1477383, 'Chute Montmorency', 83],
@@ -135,12 +67,7 @@ function sceneryMap(cx, cy, s, w, d) {
     })
   }
   for (let [lat, lon, name, height] of mappedFalls)
-    waterfall(
-      (0.5 + lon / 360 - cx) * s,
-      (0.5 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / tau - cy) * s,
-      name,
-      height,
-    )
+    waterfall((0.5 + lon / 360 - cx) * s, (mercatorZ((lat * Math.PI) / 180) - cy) * s, name, height)
   function tile(layers, x, z, size) {
     const channels = layers.waterway
     for (let i = 0; i < (channels?.length || 0); i++) {
@@ -538,7 +465,7 @@ function quarryAtlas(w, d) {
       const f = layer.feature(i)
       if (f.type !== 3 || f.properties.class !== 'quarry') continue
       if (!c) {
-        let canvas = document.createElement('canvas')
+        let canvas = createCanvas()
         canvas.width = W
         canvas.height = H
         c = canvas.getContext('2d')
@@ -655,7 +582,8 @@ function quarryAtlas(w, d) {
       sh.uniforms.pitSpan = { value: new T.Vector2(w, d) }
       sh.fragmentShader =
         'uniform sampler2D pitMap;uniform vec2 pitSpan;\n' +
-        sh.fragmentShader.replace(
+        replaceShader(
+          sh.fragmentShader,
           '#include <roughnessmap_fragment>',
           `
     vec2 pitUV=((groundPos.xz+.5*pitSpan)*96.+1.)/(pitSpan*96.+2.);
@@ -680,15 +608,14 @@ function quarryAtlas(w, d) {
   return { tile, at, carve, finish }
 }
 
-const bundledElevation = window.quebecElevation || {}
 async function elevationImage(key) {
   const encoded = bundledElevation[key]
   if (encoded) {
     const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0))
     return createImageBitmap(new Blob([bytes], { type: 'image/png' }), { colorSpaceConversion: 'none' })
   }
-  const response = await requestData(
-    'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/' + key + '.png',
-  )
+  const response = await requestData(services.terrain.url + key + '.png')
   return createImageBitmap(await response.blob(), { colorSpaceConversion: 'none' })
 }
+
+export { sceneryMap, quarryAtlas, elevationImage }

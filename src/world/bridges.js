@@ -1,5 +1,126 @@
+import { incidentReporter } from '../diagnostics.js'
+
+import { mercatorZ } from '../geo.js'
+import { request } from '../services.js'
+import { network, services } from '../config.js'
+import { V, T } from '../engine/math.js'
+const deckAxes = [
+  [
+    [-71.1442596, 46.8814513],
+    [-71.1221957, 46.8771392],
+  ],
+  [
+    [-73.5544662, 45.525682],
+    [-73.5540291, 45.5254854],
+    [-73.5539474, 45.5254504],
+    [-73.5538636, 45.5254177],
+    [-73.553778, 45.5253876],
+    [-73.5536906, 45.5253601],
+    [-73.5536018, 45.5253349],
+    [-73.5535053, 45.5253097],
+    [-73.5519414, 45.5248978],
+    [-73.5514084, 45.524757],
+    [-73.5512951, 45.5247271],
+    [-73.5512139, 45.5247044],
+    [-73.5511315, 45.5246804],
+    [-73.5510634, 45.5246589],
+    [-73.5509866, 45.5246297],
+    [-73.5509036, 45.5245922],
+    [-73.5508302, 45.5245591],
+    [-73.5501304, 45.5242294],
+    [-73.5490259, 45.523713],
+    [-73.5472396, 45.5228759],
+    [-73.547159, 45.5228399],
+    [-73.5470765, 45.522806],
+    [-73.5469922, 45.5227743],
+    [-73.5469063, 45.5227449],
+    [-73.5468188, 45.5227179],
+    [-73.5467299, 45.5226931],
+    [-73.5466398, 45.5226708],
+    [-73.5465484, 45.5226509],
+    [-73.5464827, 45.5226383],
+    [-73.5464221, 45.5226275],
+    [-73.5448976, 45.5223521],
+    [-73.5412752, 45.5216856],
+    [-73.5380536, 45.5211315],
+    [-73.5367482, 45.5208977],
+    [-73.5363701, 45.5208306],
+    [-73.536204, 45.5208008],
+    [-73.5360601, 45.5207768],
+    [-73.5359416, 45.5207595],
+    [-73.5358316, 45.5207451],
+    [-73.535742, 45.5207342],
+    [-73.5356632, 45.5207259],
+    [-73.5355832, 45.5207177],
+    [-73.5354887, 45.5207107],
+    [-73.5353783, 45.5207027],
+    [-73.5352561, 45.5206962],
+    [-73.5351242, 45.5206906],
+    [-73.5349977, 45.5206877],
+    [-73.5348828, 45.5206866],
+    [-73.5347173, 45.5206902],
+    [-73.5346159, 45.5206947],
+    [-73.53452, 45.5207001],
+    [-73.5344427, 45.5207047],
+    [-73.5343301, 45.5207129],
+    [-73.5341904, 45.5207244],
+    [-73.5339734, 45.5207429],
+    [-73.5332929, 45.5208004],
+    [-73.5278721, 45.5212586],
+    [-73.5256261, 45.5214509],
+    [-73.5252966, 45.521478],
+    [-73.5246194, 45.5215345],
+    [-73.5234046, 45.5216369],
+    [-73.5222535, 45.5217349],
+    [-73.5209296, 45.5218441],
+    [-73.5202147, 45.5219061],
+    [-73.5196895, 45.521948],
+  ],
+  [
+    [-71.290437, 46.7498382],
+    [-71.2861158, 46.7426555],
+    [-71.2855124, 46.7416237],
+  ],
+  [
+    [-73.1866324, 44.4885599],
+    [-73.1866197, 44.4886181],
+    [-73.1866061, 44.4887047],
+    [-73.1865665, 44.4891399],
+    [-73.1865109, 44.489675],
+  ],
+  [
+    [-71.2934129, 46.7497115],
+    [-71.2933092, 46.7497407],
+    [-71.293152, 46.749785],
+    [-71.2930488, 46.749814],
+    [-71.2930272, 46.749778],
+    [-71.2874702, 46.7404898],
+    [-71.2875604, 46.7404628],
+    [-71.2877104, 46.7404178],
+    [-71.2878047, 46.7403895],
+    [-71.2933942, 46.7496804],
+    [-71.2934129, 46.7497115],
+  ],
+  [
+    [-71.2846281, 46.7370916],
+    [-71.2849231, 46.7368344],
+    [-71.2826839, 46.734452],
+    [-71.2823918, 46.7347244],
+    [-71.2846281, 46.7370916],
+  ],
+  [
+    [-73.5279899, 45.5130064],
+    [-73.5279903, 45.5129649],
+    [-73.5279906, 45.5129194],
+    [-73.5306175, 45.5129187],
+    [-73.5306175, 45.5129714],
+    [-73.5306157, 45.5130075],
+    [-73.5279899, 45.5130064],
+  ],
+]
+
 const profiles = ['suspension', 'truss', 'truss', 'beam', 'suspension', 'beam', 'beam']
-async function identifyDecks(net, cx, cy, s) {
+async function identifyDecks(net, cx, cy, s, lookup) {
   const logIncident = incidentReporter()
   if (!net) return
   const unresolved = [],
@@ -16,7 +137,7 @@ async function identifyDecks(net, cx, cy, s) {
       let prev
       for (let [lon, lat] of axis) {
         let x = (0.5 + lon / 360 - cx) * k,
-          z = (0.5 - Math.asinh(Math.tan(lat * rad)) / (2 * Math.PI) - cy) * k
+          z = (mercatorZ(lat * rad) - cy) * k
         if (prev) {
           let dx = x - prev.x,
             dz = z - prev.z,
@@ -44,14 +165,14 @@ async function identifyDecks(net, cx, cy, s) {
       })
     }
   }
-  if (!unresolved.length || !document.getElementById('bridgeLookup')?.checked) return
+  if (!unresolved.length || !lookup) return
   let source = 'Overpass'
   const get = async url => {
     source = url.includes('wikidata.org') ? 'Wikidata' : 'Overpass'
-    const response = await fetch(url, {
+    const response = await request(url, {
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
-      signal: AbortSignal.timeout(4500),
+      timeoutMs: network.bridgesMs,
     })
     if (!response.ok) throw Error('HTTP ' + response.status)
     return response.json()
@@ -71,7 +192,7 @@ async function identifyDecks(net, cx, cy, s) {
           )
           .join('') +
         ');out geom;'
-    let data = await get('https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(query)),
+    let data = await get(services.overpass.url + encodeURIComponent(query)),
       ids = new Map()
     for (let p of places) {
       let best = 40,
@@ -104,10 +225,7 @@ async function identifyDecks(net, cx, cy, s) {
       }
     }
     if (ids.size) {
-      let { entities } = await get(
-        'https://www.wikidata.org/w/api.php?action=wbgetentities&props=claims&format=json&origin=*&ids=' +
-          encodeURIComponent([...ids.keys()].join('|')),
-      )
+      let { entities } = await get(services.wikidata.url + encodeURIComponent([...ids.keys()].join('|')))
       for (let [id, roads] of ids) {
         let types = (entities[id]?.claims?.P31 || []).map(c => c.mainsnak.datavalue?.value?.id)
         for (let r of roads)
@@ -172,14 +290,8 @@ function bridgeFrames(net, terrainAt, scene) {
           })
         }
       let L = path.at(-1).s,
-        main = L - path.apronStart - path.apronEnd,
-        spans = Math.max(1, Math.ceil(main / Math.max(0.65, W * 11))),
-        span = main / spans
-      let gauge = Math.min(span * 0.09, Math.max(0.003, W * 0.105)),
-        rise = Math.min(span * 0.39, Math.max(W * 1.42, span * 0.23))
-      let steel = 0xd55337,
-        light = 0xffac67,
-        concrete = 0xc2bba5
+        main = L - path.apronStart - path.apronEnd
+      const concrete = 0xc2bba5
       function at(s) {
         s = Math.max(0, Math.min(s, L))
         let l = 0,
@@ -389,3 +501,5 @@ function bridgeFrames(net, terrainAt, scene) {
 }
 // Local GPX observations in horizontal metres. Reject isolated spikes before
 // estimating the common vertical datum offset against the elevation tiles.
+
+export { bridgeFrames, identifyDecks }
