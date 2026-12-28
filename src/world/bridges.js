@@ -270,7 +270,7 @@ function bridgeFrames(net, terrainAt, scene) {
       beams.push({ matrix, color })
     }
     for (let path of net.decks) {
-      const W = path.width * 4 * net.unit
+      const W = path.halfWidth
       if (path.scenic)
         for (let j = 1; j < path.length; j++) {
           const a = path[j - 1].clone(),

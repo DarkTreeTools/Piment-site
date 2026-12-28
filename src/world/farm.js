@@ -444,7 +444,7 @@ function farmLandscape(scene, hd, w, d, nx, nz, cover, hints, clear, network, at
 }
 
 // One classified image per relevant country, parallel to relief. No per-field requests.
-async function fieldAtlas(cx, cy, s, w, d, local, privateMode = false) {
+async function fieldAtlas(cx, cy, s, w, d, local) {
   const logIncident = incidentReporter()
   const X = x => 360 * (cx + x / s - 0.5),
     Y = z => (180 / Math.PI) * Math.atan(Math.sinh(2 * Math.PI * (0.5 - cy - z / s)))
@@ -535,7 +535,7 @@ async function fieldAtlas(cx, cy, s, w, d, local, privateMode = false) {
     !(west > -76 && east < -69 && south > 46.1)
   )
     jobs.push(raster(true).catch(error => logIncident('USDA', error)))
-  if (!privateMode && (east - west) * (north - south) < 1.6 && typeof DecompressionStream !== 'undefined') {
+  if ((east - west) * (north - south) < 1.6 && typeof DecompressionStream !== 'undefined') {
     const available = new Set((await regionalManifest()).fieldKeys)
     for (let x = Math.floor(west * 10) - 1; x <= Math.floor(east * 10) + 1; x++)
       for (let y = Math.floor(south * 10) - 1; y <= Math.floor(north * 10) + 1; y++) {

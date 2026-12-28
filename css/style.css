@@ -553,37 +553,6 @@ body.immersive #expand:is(:hover, :focus-visible, .showExit) {
   padding-left: 18px;
   margin: 6px 0 0;
 }
-#importOptions {
-  box-sizing: border-box;
-  width: min(440px, 94vw);
-  max-height: 90dvh;
-  border: 0;
-  border-radius: 18px;
-  padding: 24px;
-  color: #143234;
-  background: #fffefa;
-  font-size: 15px;
-  line-height: 1.45;
-}
-#importOptions::backdrop {
-  background: #14323488;
-}
-#importOptions h2 {
-  margin: 0;
-}
-#importOptions p {
-  margin: 8px 0 20px;
-}
-#importOptions button {
-  padding: 9px 14px;
-}
-#choosePrivate {
-  background: #143234;
-  color: white;
-}
-#cancelImport {
-  float: right;
-}
 #map:focus-visible {
   outline: 3px solid #006566;
   outline-offset: -4px;

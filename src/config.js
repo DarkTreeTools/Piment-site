@@ -8,7 +8,7 @@ export const world = {
 }
 
 export const roads = {
-  halfWidthM: 28, // Demi-largeur symbolique en mètres au sol.
+  halfWidthM: (7 * 4) / 2, // Chaussée de référence de 7 m représentée à 4×.
   shoulderRatio: 0.39, // Part de l’écart réservée à chaque chaussée voisine.
   bendMargin: 0.34, // Fraction du rayon réservée en courbe serrée.
 }

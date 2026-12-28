@@ -2,19 +2,19 @@
 import { fitWater, filterVisibleDecks, bridgeShorelines } from './banks.js'
 import { incidentReporter } from '../diagnostics.js'
 import { parseGPX } from './gpx.js'
-import { mercatorX, mercatorZ, circumferenceM, unitsPerMetre } from '../geo.js'
-import { world, services, network as limits, vegetation as PIMENT_PROPS } from '../config.js'
+import { circumferenceM, unitsPerMetre } from '../geo.js'
+import { services, vegetation as PIMENT_PROPS } from '../config.js'
 import { createCanvas } from '../engine/context.js'
 import { cos, tau, T, V, modelAssetScale, PI } from '../engine/math.js'
 import { fieldAtlas, osmFieldEdges, parcelGrid, farmLandscape } from './farm.js'
 import { northAtlas, biomeAtlas, cyclingProfile } from './atlases.js'
 import { requestData } from '../services.js'
 import { valNetwork, streetGraph, completeMappedRoads } from './routing.js'
-import { sceneryMap, quarryAtlas, elevationImage } from './scenery.js'
+import { sceneryMap, quarryAtlas } from './scenery.js'
 import { townGrid, townInfo } from './urban.js'
 import { TileReader, BinaryReader } from '../../lib/vector-tile.js'
 import { naturalType, naturalMaterial, miniBatch } from './vegetation.js'
-import { bundledElevation } from '../../data/relief-quebec-v1.js'
+import { computeFrame, loadTerrainTiles } from './terrain-tiles.js'
 import { naturalProfiles, propNoise } from './town.js'
 import { riverInk, waterMaterial } from '../engine/water.js'
 import { groundMaterial } from '../engine/ground.js'
@@ -24,113 +24,11 @@ import { roadEnvelope } from './bends.js'
 import { replaceShader } from '../shaders.js'
 import { lightMode } from '../engine/context.js'
 
-function computeFrame(points) {
-  const projectX = p => mercatorX(p.lon),
-    projectZ = p => mercatorZ(p.lat)
-  let west = 1,
-    east = 0,
-    northEdge = 1,
-    south = 0
-  for (let p of points) {
-    west = Math.min(west, projectX(p))
-    east = Math.max(east, projectX(p))
-    northEdge = Math.min(northEdge, projectZ(p))
-    south = Math.max(south, projectZ(p))
-  }
-  if (northEdge < 0 || south > 1 || east - west > 0.5) throw Error('Zone hors couverture')
-  let cx = (east + west) / 2,
-    cy = (south + northEdge) / 2,
-    mapScale = world.span / Math.max(east - west, south - northEdge),
-    mapWidth = Math.max(8, (east - west) * mapScale + 3),
-    mapDepth = Math.max(8, (south - northEdge) * mapScale + 3)
-  let zoom = Math.min(14, Math.floor(Math.log2((3.6 * mapScale) / Math.max(mapWidth, mapDepth)))),
-    tilesPerAxis = 2 ** zoom,
-    unit = mapScale / tilesPerAxis,
-    x0 = cx * tilesPerAxis - mapWidth / 2 / unit,
-    y0 = cy * tilesPerAxis - mapDepth / 2 / unit
-  return { projectX, projectZ, cx, cy, mapScale, mapWidth, mapDepth, zoom, tilesPerAxis, unit, x0, y0 }
-}
-async function loadTerrainTiles({
-  x0,
-  y0,
-  mapWidth,
-  mapDepth,
-  unit,
-  zoom,
-  local,
-  template,
-  paint,
-  progress,
-  logIncident,
-}) {
-  let missing = false
-  const tiles = new Map()
-  const jobs = [],
-    vectors = []
-  let bundled = true
-  for (let x = Math.floor(x0); x <= Math.floor(x0 + mapWidth / unit); x++) {
-    for (let y = Math.floor(y0); y <= Math.floor(y0 + mapDepth / unit); y++) {
-      if (!bundledElevation[zoom + '/' + x + '/' + y]) bundled = false
-    }
-  }
-  const estimated = local && !bundled
-  if (!estimated)
-    for (let x = Math.floor(x0); x <= Math.floor(x0 + mapWidth / unit); x++)
-      for (let y = Math.floor(y0); y <= Math.floor(y0 + mapDepth / unit); y++) {
-        jobs.push(async () => {
-          let img = await elevationImage(zoom + '/' + x + '/' + y).catch(error => {
-            logIncident('Mapzen', error)
-            throw Object.assign(new Error('Mapzen', { cause: error }), { source: 'Mapzen' })
-          })
-          let c = createCanvas()
-          c.width = c.height = 256
-          let cc = c.getContext('2d')
-          cc.drawImage(img, 0, 0)
-          img.close()
-          tiles.set(x + ',' + y, cc.getImageData(0, 0, 256, 256).data)
-        })
-        if (template) {
-          const tile = { x, y }
-          vectors.push(tile)
-          jobs.push(async () => {
-            try {
-              tile.bytes = await requestData(
-                template.replace('{z}', zoom).replace('{x}', x).replace('{y}', y),
-              ).then(r => r.arrayBuffer())
-            } catch (error) {
-              missing = true
-              logIncident('OpenFreeMap', error)
-            }
-          })
-        }
-      }
-  const count = jobs.length
-  let done = 0
-  await Promise.all(
-    Array.from({ length: limits.terrainWorkers }, async () => {
-      while (jobs.length) {
-        await jobs.shift()()
-        progress(++done, count)
-      }
-    }),
-  )
-  // La boucle de création fixe l'ordre x puis y, quelle que soit la latence.
-  for (const { bytes, x, y } of vectors)
-    if (bytes)
-      try {
-        paint(bytes, x, y)
-      } catch (error) {
-        missing = true
-        logIncident('OpenFreeMap', error)
-      }
-  vectors.length = 0
-  return { tiles, bundled, estimated, missing }
-}
 async function buildLand(
   xml,
   local = false,
   matched = null,
-  privateMode = false,
+
   lookupBridges = false,
   progress = () => {},
 ) {
@@ -151,7 +49,7 @@ async function buildLand(
       circumferenceM *
       cos(Math.atan(Math.sinh(tau * (0.5 - cy))))) /
     mapScale
-  const agJob = fieldAtlas(cx, cy, mapScale, mapWidth, mapDepth, local, privateMode).catch(error => {
+  const agJob = fieldAtlas(cx, cy, mapScale, mapWidth, mapDepth, local).catch(error => {
     logIncident('Agriculture', error)
     return { fields: [], sources: [], crop: [] }
   })
@@ -161,7 +59,7 @@ async function buildLand(
         logIncident('Atlas nord-américain', e)
         return null
       })
-  let atlas = await biomeAtlas(cx, cy, mapScale, mapWidth, mapDepth, privateMode)
+  let atlas = await biomeAtlas(cx, cy, mapScale, mapWidth, mapDepth)
   let template = local
     ? null
     : await requestData(services.osm.url + 'planet')
@@ -848,7 +746,7 @@ async function buildLand(
       urban,
     )
 
-    if (!privateMode) await identifyDecks(network, cx, cy, mapScale, lookupBridges)
+    await identifyDecks(network, cx, cy, mapScale, lookupBridges)
     // Restore the old connected channel only in under-resolved reaches.
     // Use the same field for the water surface, bed and bank cut.
     let restored = 0

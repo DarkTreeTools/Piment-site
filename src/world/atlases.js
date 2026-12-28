@@ -1,4 +1,3 @@
-import { replaceShader } from '../shaders.js'
 import { incidentReporter } from '../diagnostics.js'
 import { PI, tau, cos } from '../engine/math.js'
 import { services, network } from '../config.js'
@@ -90,45 +89,6 @@ function cyclingProfile(groups, project, valid) {
     }
   }
   return { lines, localGrid, bind }
-}
-
-function finishRoadMaterials(list) {
-  for (let m of [2, 3]) {
-    list[m].customProgramCacheKey = () => 'piment-cycle-' + m
-    list[m].onBeforeCompile = shader => {
-      shader.vertexShader =
-        'attribute vec3 roadInfo; attribute vec4 roadA,roadB; varying vec3 vRoad; varying vec4 ra,rb;\n' +
-        replaceShader(
-          shader.vertexShader,
-          '#include <begin_vertex>',
-          '#include <begin_vertex>\nvRoad=roadInfo;ra=roadA;rb=roadB;',
-        )
-      shader.fragmentShader =
-        'varying vec3 vRoad; varying vec4 ra,rb;\n' +
-        replaceShader(
-          shader.fragmentShader,
-          '#include <color_fragment>',
-          `
- #include <color_fragment>
- float lane=abs(vRoad.x);
- float aa=max(.007,fwidth(vRoad.x)*.6);
- float dashed=smoothstep(.38,.46,fract(vRoad.y*.65));
- float grain=fract(sin(dot(floor(vRoad.xy*vec2(34.,68.)),vec2(23.,83.)))*2437.);
- vec3 base=diffuseColor.rgb*max(0.,1.-ra.y-rb.z-rb.w)
- +ra.y*vec3(.094,.108,.124)+rb.z*vec3(.027,.068,.074)
- +rb.w*vec3(.48,.34,.195)*(.88+.24*grain);
- float singleLine=ra.z*(1.-smoothstep(.027,.027+aa,lane));
- float doubleLine=(ra.w+rb.x+rb.y)*(1.-smoothstep(.018,.018+aa,abs(lane-.048)));
- float bikeLine=rb.z*dashed*(1.-smoothstep(.085,.085+aa,lane));
- float white=(rb.x+rb.y)*dashed*(1.-smoothstep(.015,.015+aa,abs(lane-.49)));
- float visibility=vRoad.z*(1.-smoothstep(.08,.32,aa));
- base=mix(base,vec3(1.,.65,.06),clamp(singleLine+doubleLine,0.,1.)*visibility);
- base=mix(base,vec3(.93),white*visibility);
- diffuseColor.rgb=mix(base,vec3(.065,.86,.265),clamp(${m === 2 ? 'rb.z' : 'bikeLine*visibility'},0.,1.));
- `,
-        )
-    }
-  }
 }
 
 async function northAtlas(cx, cy, s, w, d, minWidth) {
@@ -345,11 +305,9 @@ async function northAtlas(cx, cy, s, w, d, minWidth) {
 }
 
 // Cartographic selection, independent of the estimated line width.
-async function biomeAtlas(cx, cy, s, w, d, privateMode = false) {
+async function biomeAtlas(cx, cy, s, w, d) {
   const logIncident = incidentReporter()
-  const { atlasNames: names, atlasKeys: tiles } = privateMode
-      ? { atlasNames: [], atlasKeys: {} }
-      : await regionalManifest(),
+  const { atlasNames: names, atlasKeys: tiles } = await regionalManifest(),
     cache = new Map(),
     domains = new Map(),
     counts = new Map()
@@ -426,4 +384,4 @@ async function biomeAtlas(cx, cy, s, w, d, privateMode = false) {
   return { sample, summary, counts }
 }
 
-export { finishRoadMaterials, northAtlas, biomeAtlas, cyclingProfile }
+export { northAtlas, biomeAtlas, cyclingProfile }

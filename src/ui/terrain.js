@@ -6,22 +6,15 @@ import { incidentReporter } from '../diagnostics.js'
 import { requestData } from '../services.js'
 import { services } from '../config.js'
 
-state.revision = 0
-function setupLand(xml, land, openLocal) {
-  ++state.revision
+function setupLand(xml, land) {
   const el = $('terrain')
-  if (!land || land.local || land.privateMode) {
-    el.innerHTML =
-      '<small id="reliefState" role="status">Mode hors ligne · relief du parcours uniquement.</small>'
+  if (!land || land.local) {
+    el.innerHTML = '<small id="reliefState" role="status">Relief du parcours uniquement.</small>'
     if (land) {
       $('detail').firstChild.textContent = land.valid
         ? 'Relief estimé à partir du GPX '
         : 'Sans altitude · sol plat '
       el.insertAdjacentHTML('afterbegin', land.bio + '<div>' + land.notes + '</div>')
-    }
-    if (land?.privateMode) {
-      $('reliefState').textContent = 'Aucun service cartographique interrogé.'
-      return
     }
     bikeControls(el, xml, land)
     return
@@ -33,10 +26,9 @@ function setupLand(xml, land, openLocal) {
     (land.valid ? '(D+ brut)' : 'sans altitude') +
     ' '
   el.innerHTML =
-    '<b></b><div></div><small>Relief simplifié · <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen / AWS</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://openmaptiles.org/">OpenMapTiles</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></small><button>🌳 Affiner les forêts</button><small>Envoie les limites de la carte à Overpass (OSM).</small><button>Retour hors ligne</button>'
+    '<b></b><div></div><small>Relief simplifié · <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen / AWS</a> · <a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://openmaptiles.org/">OpenMapTiles</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a></small><button>🌳 Affiner les forêts</button><small>Envoie les limites de la carte à Overpass (OSM).</small>'
   el.firstChild.textContent = land.place || 'Paysage du parcours'
   el.children[1].textContent = land.notes
-  el.lastChild.onclick = () => openLocal(xml)
   el.children[3].onclick = async function () {
     const logIncident = incidentReporter()
     this.disabled = true

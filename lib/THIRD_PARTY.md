@@ -4,9 +4,8 @@ Les licences ci-dessous concernent les composants tiers. Les fichiers d’origin
 
 | Fichier | Composant | Licence et provenance |
 |---|---|---|
-| three.module.js et three.core.js | three.js r184 | [MIT](https://github.com/mrdoob/three.js/blob/r184/LICENSE) |
+| three.module.js et three.core.js | three.js r188 | [MIT](https://github.com/mrdoob/three.js/blob/r188/LICENSE) |
 | proj4.js | Proj4js 2.15.0 | [MIT](https://www.npmjs.com/package/proj4/v/2.15.0), texte dans le fichier |
-| delaunator.js | Delaunator 5.0.1 | [ISC](https://www.npmjs.com/package/delaunator/v/5.0.1), texte dans le fichier. Inclut les prédicats de robust-predicates (Unlicense). |
 | lerc.js et lerc.wasm | Esri LERC 4.0.4 | [Apache-2.0](https://www.npmjs.com/package/lerc/v/4.0.4), texte dans lerc.js. Le binaire WebAssembly est chargé séparément. |
 | tz-lookup.js | tz-lookup 6.1.25 | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), [distribution](https://www.npmjs.com/package/tz-lookup/v/6.1.25) |
 | vector-tile.js | [@mapbox/vector-tile 2.0.4](https://www.npmjs.com/package/@mapbox/vector-tile/v/2.0.4) et [pbf 4.0.1](https://www.npmjs.com/package/pbf/v/4.0.1) regroupés localement | BSD-3-Clause pour chacun. Inclut la géométrie Mapbox (ISC, branche 1.1.x). |

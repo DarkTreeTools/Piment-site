@@ -38,37 +38,16 @@
           <g class="crank" stroke-width="2.8"><path d="M0-8V8M-3 8H3M-3-8H3" /></g>
         </g>
       </svg>
-      <div>Préparation de la ride…<small id="loadStep">Lecture du GPX</small></div>
+      <div>Préparation de la ride…<small id="loadStep">Lecture du parcours</small></div>
     </div>
   </div>
   <header>
     <strong style="color: #fffefa; text-shadow: 0 1px 5px #163438b0">🌶️ Piment</strong>
     <div>
-      <button id="importer" aria-haspopup="dialog" title="Choisir entre mode privé et carte enrichie">
-        ↑ Importer un parcours
-      </button>
+      <button id="importer" title="Ouvrir un fichier GPX, TCX ou KML">↑ Importer un parcours</button>
       <button id="create">＋ Créer une ride</button>
     </div>
   </header>
-  <dialog id="importOptions" aria-labelledby="importTitle">
-    <h2 id="importTitle">Importer un GPX</h2>
-    <p>
-      Vous pouvez aussi déposer un GPX, TCX ou KML sur la carte. Il est lu dans votre navigateur. Choisissez
-      comment créer la carte.
-    </p>
-    <button id="choosePrivate" autofocus>Mode privé</button>
-    <p>
-      Le tracé reste sur cet appareil. Relief intégré ou estimé à partir du fichier, sans requête
-      cartographique ni recalage sur les routes.
-    </p>
-    <button id="chooseOnline">Carte enrichie</button>
-    <p>
-      Les services cartographiques reçoivent la zone du parcours. Si le service local échoue, Valhalla public
-      reçoit les coordonnées du tracé. Les options OSM peuvent interroger Overpass et Wikidata.
-    </p>
-    <a href="credits.html" target="_blank" rel="noopener noreferrer">Confidentialité et sources</a>
-    <button id="cancelImport">Annuler</button>
-  </dialog>
   <input type="file" hidden id="file" accept=".gpx,.tcx,.kml,application/gpx+xml" />
   <div id="notice" role="status" hidden></div>
   <div
@@ -189,7 +168,14 @@
         title="Envoie les positions approximatives des ponts inconnus à Overpass et les identifiants à Wikidata lors du prochain import"
         ><input type="checkbox" style="width: auto; margin: 0" id="bridgeLookup" /> Ponts OSM+</label
       >
-      <div id="terrain"><p>Importez un GPX, TCX ou KML pour générer la carte 3D du parcours.</p></div>
+      <div id="terrain">
+        <p>
+          Importez ou déposez un GPX, TCX ou KML.<br /><span id="importNotice"
+            >La carte utilise des services externes qui peuvent recevoir les coordonnées du parcours.
+            <a href="credits.html" target="_blank" rel="noopener">Confidentialité</a></span
+          >
+        </p>
+      </div>
       <p id="when"></p>
       <details style="font-size: 13px; margin-top: -8px; cursor: pointer">
         <summary id="sunText"></summary>

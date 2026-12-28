@@ -1,10 +1,9 @@
-import { network, services } from './config.js'
+import { network } from './config.js'
 import { incidentReporter } from './diagnostics.js'
 
 // Cache borné aux réponses GET de petite taille. Aucun corps POST de parcours.
 const cache = new Map()
 export const clearCache = () => cache.clear()
-export const serviceNames = [...new Set(Object.values(services).map(s => s.label))].join(', ')
 
 export async function request(
   url,

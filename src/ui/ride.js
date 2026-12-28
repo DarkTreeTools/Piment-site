@@ -3,26 +3,12 @@ import { clearRide } from '../engine/scene.js'
 import { state } from '../state.js'
 import { marker, setRoadScale, initialPitch, mapPoint, draw } from './viewer.js'
 import { unitsPerMetre } from '../geo.js'
-import { buildLand } from '../world/land.js'
-import { report, clearIncidents } from '../diagnostics.js'
+import { report } from '../diagnostics.js'
 import { bindProfile } from './profile.js'
 import { showRide } from './panel.js'
 import { tzlookup } from '../../lib/tz-lookup.js'
 import { rad, instant, civil, lightScene } from './sky.js'
 import { setupLand } from './terrain.js'
-async function openLocal(xml) {
-  clearIncidents()
-  let id = ++state.importNumber
-  loadRide(xml)
-  let rev = state.revision
-  try {
-    let land = await buildLand(xml, true)
-    if (id === state.importNumber && state.revision === rev && land.available) loadRide(xml, land)
-  } catch (err) {
-    if (id === state.importNumber) report('Terrain local', err)
-  }
-}
-
 function loadRide(xml, land = null, freshImport = false) {
   const ride = buildRide(xml, land)
   const { rideGroup, modelTracks, w, d, valid, lo, vertical, scale, points } = ride
@@ -69,7 +55,7 @@ function loadRide(xml, land = null, freshImport = false) {
     }
   }
   lightScene()
-  setupLand(xml, land, openLocal)
+  setupLand(xml, land)
   draw()
 }
 
