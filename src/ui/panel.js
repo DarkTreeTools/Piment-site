@@ -2,7 +2,7 @@ import { $ } from './viewer.js'
 import { speeds } from './ride-form.js'
 import { fmt } from './format.js'
 import { state } from '../state.js'
-function showRide({ name, valid, hi, lo, nearStart, total, gain, vertical, scale }) {
+function showRide({ name, valid, hi, lo, nearStart, total, gain }) {
   $('start').textContent = '⚑ Départ'
   $('peak').hidden = !valid || hi === lo || nearStart
   $('peak').textContent = '▲ ' + fmt(hi) + ' m'
@@ -17,14 +17,10 @@ function showRide({ name, valid, hi, lo, nearStart, total, gain, vertical, scale
   let minutes = Math.round((state.distanceKm * 60) / speeds[+$('level').value])
   $('duration').textContent = Math.floor(minutes / 60) + ' h ' + String(minutes % 60).padStart(2, '0')
   $('detail').hidden = false
-  $('detail').textContent =
-    (valid
-      ? 'D+ brut · relief ×' + fmt(vertical / scale)
-      : 'Altitudes absentes ou incomplètes · tracé à plat') + ' · Décor fictif '
   let back = document.createElement('button')
   back.textContent = 'Fermer le parcours'
   back.onclick = () => location.reload()
-  $('detail').append(back)
+  $('detail').replaceChildren(back)
   $('summary').textContent = $('read').textContent = summary
   return summary
 }

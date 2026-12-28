@@ -329,6 +329,7 @@ aside {
   margin: 10px 0;
 }
 #terrain button {
+  display: block;
   font-size: 13px;
   padding: 9px 12px;
   margin: 4px 0;

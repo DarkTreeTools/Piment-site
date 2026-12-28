@@ -55,7 +55,7 @@ function loadRide(xml, land = null, freshImport = false) {
     }
   }
   lightScene()
-  setupLand(xml, land)
+  setupLand(land)
   draw()
 }
 

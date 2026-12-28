@@ -69,7 +69,7 @@ async function importWithRelief(source) {
     await paintFrame()
     if (importId !== state.importNumber) return
     try {
-      terrain = await buildLand(xml, false, matched, $('bridgeLookup').checked, (done, total) => {
+      terrain = await buildLand(xml, false, matched, false, (done, total) => {
         if (importId === state.importNumber && !useFallback)
           $('loadStep').textContent = 'Tuiles de la carte · ' + done + '/' + total
       })
@@ -91,10 +91,6 @@ async function importWithRelief(source) {
     await paintFrame()
     if (importId !== state.importNumber) return
     loadRide(xml, terrain, true)
-    if (useFallback && terrain?.bundled && $('detail'))
-      $('detail').firstChild.textContent = 'Relief Mapzen intégré · Mode local '
-    if (useFallback && !terrain?.bundled && $('reliefState'))
-      $('reliefState').textContent = 'Mode local · Relief estimé à partir du GPX.'
     await paintFrame()
   } catch (err) {
     if (importId === state.importNumber) showImportError(err.message)

@@ -134,9 +134,6 @@ function setRelief(value) {
   })
   for (let b of $('reliefChoices').querySelectorAll('button'))
     b.setAttribute('aria-pressed', String(+b.dataset.height === value))
-  let note = $('detail').firstChild
-  if (note?.nodeType === 3)
-    note.textContent = note.textContent.replace(/^Terrain ×[0-9,.]+/, 'Terrain ×' + value)
   state.R.shadowMap.needsUpdate = true
 }
 $('reliefChoices').onclick = e => {

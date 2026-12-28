@@ -88,9 +88,7 @@ function lightScene() {
   const clock = $('solarInput').value.slice(11, 16)
   $('solarHour').textContent = clock
   $('solarRange').value = Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3))
-  $('sunText').textContent =
-    (a.up > 0 ? '☀ Soleil' : '☾ Nuit') + ' · ' + a.alt.toFixed(1) + '° · azimut ' + Math.round(a.az) + '°'
-  $('source').textContent = state.timeSource + ' · ' + state.zone.replaceAll('_', ' ') + ' · ' + a.source
+  $('sunText').textContent = a.up > 0 ? '☀ Jour' : '☾ Nuit'
   draw()
 }
 function changeTime(value) {
