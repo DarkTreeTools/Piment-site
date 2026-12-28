@@ -1,3 +1,4 @@
+import { refineBank, triangulate } from './shore-cdt.js'
 // Projette le GPX, charge les tuiles et construit la scène de terrain.
 import { prepareShoreGrid, smoothGrid } from './shore-grid.js'
 import { fitWater, filterVisibleDecks, prepareRoadTiles, bridgeShorelines } from './banks.js'
@@ -136,6 +137,19 @@ async function buildLand(
   roadJob.catch(() => {})
 
   // Keep polygon shorelines independent of biome pixels and estimated channel widths.
+  const useCdt = new URLSearchParams(location.search).get('rives') !== 'classique'
+  const shorePoints = new Map()
+  const widthCells = 4 * Math.round(mapWidth * 10)
+  const depthCells = 4 * Math.round(mapDepth * 10)
+  function rememberPoint(p, extent, x, y) {
+    if (p.x <= 0 || p.y <= 0 || p.x >= extent || p.y >= extent) return
+    const u = (x - x0 + p.x / extent) * unit
+    const v = (y - y0 + p.y / extent) * unit
+    if (u < 0 || v < 0 || u >= mapWidth || v >= mapDepth) return
+    const key = Math.floor(u / mapWidth * widthCells) + (widthCells + 1) * Math.floor(v / mapDepth * depthCells)
+    if (!shorePoints.has(key)) shorePoints.set(key, [])
+    shorePoints.get(key).push({ x: u - mapWidth / 2, z: v - mapDepth / 2 })
+  }
   const shoreCanvas = createCanvas(),
     res = 2048
   shoreCanvas.width = shoreCanvas.height = res
@@ -183,6 +197,7 @@ async function buildLand(
           continue
         banks.beginPath()
         for (let ring of f.loadGeometry()) {
+          if (useCdt) for (const p of ring) rememberPoint(p, f.extent, x, y)
           ring.forEach((p, j) => banks[j ? 'lineTo' : 'moveTo'](p.x / f.extent, p.y / f.extent))
           banks.closePath()
         }
@@ -952,7 +967,16 @@ async function buildLand(
       }
       return { x: p.x, z: p.z, y: p.y, h, dist, id, seaM: at(offshore) }
     }
-    function bankFace(poly, color) {
+    function protectedBank(k) {
+      if (!paving) return false
+      for (let j = -2; j <= 2; j++)
+        for (let i = -2; i <= 2; i++) {
+          const n = k + i + j * cols
+          if (paving.cells.has(n) || paving.bridges.has(n) || paving.pinned[n]) return true
+        }
+      return false
+    }
+    function bankFace(poly, color, cell = null) {
       if (poly.length < 3) return
       let all = poly.map(bankVertex)
       function split(points, threshold) {
@@ -980,20 +1004,44 @@ async function buildLand(
         return [dry, wet]
       }
       let [dry, wet] = split(all, 0)
+      let [land, rim] = dry.length >= 3 ? split(dry, -0.075) : [dry, dry]
+      let waterFaces, rimFaces, landFaces
+      if (useCdt && cell !== null && wet.length >= 3 && dry.length >= 3 && !protectedBank(cell)) {
+        const candidates = shorePoints.get(cell)
+        const water = wet.slice(), border = rim.slice()
+        if (candidates) refineBank(water, border, candidates, gap)
+        const waterMesh = triangulate(water)
+        const borderMesh = border.length >= 3 ? triangulate(border) : []
+        if (waterMesh && borderMesh) {
+          wet = water
+          rim = border
+          waterFaces = waterMesh
+          rimFaces = borderMesh
+          if (land.length >= 3) landFaces = triangulate(land)
+        }
+      }
       if (wet.length >= 3) {
         let id = wet.find(p => p.id >= 0)?.id
-        if (id != null)
-          for (let i = 2; i < wet.length; i++)
-            for (let p of [wet[0], wet[i - 1], wet[i]]) {
-              lake.push(p.x, p.h, p.z)
-              // Reuse the existing colour buffer to interpolate the bank field.
-              tones.push((p.seaM || 0) / 1000, 1 + Math.max(0, p.dist), 1)
-              flow.push(waterTypes[id], directions[2 * id], directions[2 * id + 1])
+        if (id != null) {
+          function emit(p) {
+            lake.push(p.x, p.h, p.z)
+            // Reuse the existing colour buffer to interpolate the bank field.
+            tones.push((p.seaM || 0) / 1000, 1 + Math.max(0, p.dist), 1)
+            flow.push(waterTypes[id], directions[2 * id], directions[2 * id + 1])
+          }
+          if (waterFaces) {
+            for (const index of waterFaces) emit(wet[index])
+          } else {
+            for (let i = 2; i < wet.length; i++) {
+              emit(wet[0])
+              emit(wet[i - 1])
+              emit(wet[i])
             }
+          }
+        }
       }
       if (dry.length < 3) return
-      let [land, rim] = split(dry, -0.075)
-      function groundFan(list, tint) {
+      function groundFan(list, tint, faces) {
         if (list.length < 3) return
         let ids = list.map(p => {
           let t = Math.max(0, Math.min(1, 1 + p.dist / 0.19))
@@ -1009,10 +1057,14 @@ async function buildLand(
           }
           return idx
         })
+        if (faces) {
+          for (const index of faces) shoreIndices.push(ids[index])
+          return
+        }
         for (let i = 2; i < ids.length; i++) shoreIndices.push(ids[0], ids[i - 1], ids[i])
       }
-      groundFan(land, color || 0x91ac64)
-      groundFan(rim, color || 0x91ac64)
+      groundFan(land, color || 0x91ac64, landFaces)
+      groundFan(rim, color || 0x91ac64, rimFaces)
     }
     function shorePoint(k) {
       return {
@@ -1090,8 +1142,8 @@ async function buildLand(
                 b = shorePoint(k + 1),
                 c = shorePoint(k + cols),
                 e = shorePoint(k + cols + 1)
-              bankFace([a, c, b], color)
-              bankFace([b, c, e], color)
+              bankFace([a, c, b], color, k)
+              bankFace([b, c, e], color, k)
               continue
             }
             let a = vert(k, color),

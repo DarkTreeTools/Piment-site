@@ -280,6 +280,7 @@ export function buildRoadMesh({
   return {
     pinned,
     cells,
+    bridges,
     wet,
     cut,
     finish(indices, used, g) {
