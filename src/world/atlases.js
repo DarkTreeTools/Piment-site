@@ -327,9 +327,12 @@ async function biomeAtlas(cx, cy, s, w, d) {
       if (!W || !H) continue
       let data = []
       try {
-        for (let i = 0; i < tiles[key]; i++) {
-          let img = new Image()
+        const layers = Array.from({ length: tiles[key] }, (_, i) => {
+          const img = new Image()
           img.src = regionalFile('atlas', key, '_' + i + '.png')
+          return img
+        })
+        for (const img of layers) {
           await img.decode()
           let c = createCanvas()
           c.width = W

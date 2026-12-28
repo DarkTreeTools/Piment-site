@@ -331,6 +331,62 @@ function inspectCrossings(net, probe) {
     }
 }
 
+// Les axes sont connus avant la construction des rives. Télécharger les octets
+// dès le recalage, puis compléter la même file avec les abords des ponts.
+export function prepareRoadTiles(net, template, cx, cy, s, signal) {
+  if (!net?.roads.length || !template) return null
+  const n = 16384,
+    step = s / n,
+    needed = new Map()
+  const key = (x, y) => x + 65536 * y
+  // Query the existing vector tiles for both bridge axes and water polygons.
+  for (const road of net.roads) {
+    for (let j = 1; j < road.line.length; j++) {
+      let a = road.line[j - 1],
+        b = road.line[j],
+        count = Math.ceil(((Math.hypot(a.x - b.x, a.z - b.z) * net.unit) / step) * 3)
+      for (let k = 0; k <= count; k++) {
+        let t = k / (count || 1),
+          i = Math.floor(cx * n + ((a.x + (b.x - a.x) * t) * net.unit) / step),
+          j0 = Math.floor(cy * n + ((a.z + (b.z - a.z) * t) * net.unit) / step)
+        if (!needed.has(key(i, j0))) needed.set(key(i, j0), { i, j: j0 })
+      }
+    }
+  }
+
+  const queue = []
+  let active = 0
+  function pump() {
+    while (active < limits.tileWorkers && queue.length) {
+      const { i, j, resolve } = queue.shift()
+      active++
+      const url = template.replace('{z}', 14).replace('{x}', i).replace('{y}', j)
+      requestData(url, signal)
+        .then(r => r.arrayBuffer())
+        .then(
+          data => resolve({ data }),
+          error => resolve({ error }),
+        )
+        .finally(() => {
+          active--
+          pump()
+        })
+    }
+  }
+  function schedule(tile) {
+    tile.result = new Promise(resolve => queue.push({ i: tile.i, j: tile.j, resolve }))
+  }
+  for (const tile of needed.values()) schedule(tile)
+  pump()
+  return function complete(extra) {
+    for (const [id, tile] of extra) {
+      if (!needed.has(id)) schedule(tile)
+    }
+    for (const [id, tile] of needed) extra.set(id, tile)
+    pump()
+  }
+}
+
 async function bridgeShorelines(
   net,
   template,
@@ -348,6 +404,7 @@ async function bridgeShorelines(
   types,
   urban,
   signal,
+  completeTiles,
 ) {
   const logIncident = incidentReporter()
   if (!net) return
@@ -397,92 +454,74 @@ async function bridgeShorelines(
         for (let j = Math.floor(v - r); j <= Math.floor(v + r); j++) needed.set(key(i, j), { i, j })
     }
   }
-  // Query the existing vector tiles for both bridge axes and water polygons.
-  for (const road of net.roads) {
-    for (let j = 1; j < road.line.length; j++) {
-      let a = road.line[j - 1],
-        b = road.line[j],
-        count = Math.ceil(((Math.hypot(a.x - b.x, a.z - b.z) * net.unit) / step) * 3)
-      for (let k = 0; k <= count; k++) {
-        let t = k / (count || 1),
-          i = Math.floor(cx * n + ((a.x + (b.x - a.x) * t) * net.unit) / step),
-          j0 = Math.floor(cy * n + ((a.z + (b.z - a.z) * t) * net.unit) / step)
-        if (!needed.has(key(i, j0))) needed.set(key(i, j0), { i, j: j0 })
+  completeTiles(needed)
+  // Appliquer les données dans un ordre indépendant de la latence réseau.
+  for (const tile of [...needed.values()].reverse()) {
+    signal.throwIfAborted()
+    const { i, j } = tile
+    try {
+      const { data, error } = await tile.result
+      delete tile.result
+      if (error) throw error
+      let layers = new TileReader(new BinaryReader(new Uint8Array(data))).layers
+      let { water: layer, transportation: transport } = layers
+      try {
+        urban.detailTile(layers, i, j, cx, cy, s, w, d)
+      } catch (e) {
+        logIncident('Décor urbain', e)
       }
+      tile.axes = []
+      if (transport)
+        for (let k = 0; k < transport.length; k++) {
+          let f = transport.feature(k),
+            p = f.properties
+          if (
+            f.type !== 2 ||
+            !['bridge', 'tunnel'].includes(p.brunnel) ||
+            ['rail', 'transit', 'construction', 'aerialway'].includes(p.class)
+          )
+            continue
+          for (let line of f.loadGeometry())
+            for (let m = 1; m < line.length; m++) {
+              let a = line[m - 1],
+                b = line[m],
+                scale = step / net.unit / f.extent
+              let x = ((i - cx * n) * step) / net.unit + a.x * scale,
+                z = ((j - cy * n) * step) / net.unit + a.y * scale
+              let u = (b.x - a.x) * scale,
+                v = (b.y - a.y) * scale,
+                len = Math.hypot(u, v)
+              if (len) tile.axes.push({ x, z, u, v, len, tunnel: p.brunnel === 'tunnel' })
+            }
+        }
+      if (!layer) continue
+
+      let c = createCanvas()
+      c.width = c.height = size
+      let ctx = c.getContext('2d')
+      for (let k = 0; k < layer.length; k++) {
+        let f = layer.feature(k)
+        if (
+          f.type !== 3 ||
+          f.properties.class === 'swimming_pool' ||
+          f.properties.subclass === 'swimming_pool' ||
+          f.properties.brunnel === 'tunnel'
+        )
+          continue
+        ctx.beginPath()
+        for (let ring of f.loadGeometry()) {
+          ring.forEach((p, k) =>
+            ctx[k ? 'lineTo' : 'moveTo']((p.x * size) / f.extent, (p.y * size) / f.extent),
+          )
+          ctx.closePath()
+        }
+        ctx.fill('evenodd')
+      }
+      tile.mask = ctx.getImageData(0, 0, size, size).data
+    } catch (error) {
+      logIncident('OpenFreeMap', error)
     }
   }
-  let queue = [...needed.values()]
-  await Promise.all(
-    Array.from({ length: limits.tileWorkers }, async () => {
-      while (queue.length && !signal?.aborted) {
-        let tile = queue.pop(),
-          { i, j } = tile
-        try {
-          let data = await requestData(
-            template.replace('{z}', 14).replace('{x}', i).replace('{y}', j),
-            signal,
-          ).then(r => r.arrayBuffer())
-          let layers = new TileReader(new BinaryReader(new Uint8Array(data))).layers
-          let { water: layer, transportation: transport } = layers
-          try {
-            urban.detailTile(layers, i, j, cx, cy, s, w, d)
-          } catch (e) {
-            logIncident('Décor urbain', e)
-          }
-          tile.axes = []
-          if (transport)
-            for (let k = 0; k < transport.length; k++) {
-              let f = transport.feature(k),
-                p = f.properties
-              if (
-                f.type !== 2 ||
-                !['bridge', 'tunnel'].includes(p.brunnel) ||
-                ['rail', 'transit', 'construction', 'aerialway'].includes(p.class)
-              )
-                continue
-              for (let line of f.loadGeometry())
-                for (let m = 1; m < line.length; m++) {
-                  let a = line[m - 1],
-                    b = line[m],
-                    scale = step / net.unit / f.extent
-                  let x = ((i - cx * n) * step) / net.unit + a.x * scale,
-                    z = ((j - cy * n) * step) / net.unit + a.y * scale
-                  let u = (b.x - a.x) * scale,
-                    v = (b.y - a.y) * scale,
-                    len = Math.hypot(u, v)
-                  if (len) tile.axes.push({ x, z, u, v, len, tunnel: p.brunnel === 'tunnel' })
-                }
-            }
-          if (!layer) continue
-
-          let c = createCanvas()
-          c.width = c.height = size
-          let ctx = c.getContext('2d')
-          for (let k = 0; k < layer.length; k++) {
-            let f = layer.feature(k)
-            if (
-              f.type !== 3 ||
-              f.properties.class === 'swimming_pool' ||
-              f.properties.subclass === 'swimming_pool' ||
-              f.properties.brunnel === 'tunnel'
-            )
-              continue
-            ctx.beginPath()
-            for (let ring of f.loadGeometry()) {
-              ring.forEach((p, k) =>
-                ctx[k ? 'lineTo' : 'moveTo']((p.x * size) / f.extent, (p.y * size) / f.extent),
-              )
-              ctx.closePath()
-            }
-            ctx.fill('evenodd')
-          }
-          tile.mask = ctx.getImageData(0, 0, size, size).data
-        } catch (error) {
-          logIncident('OpenFreeMap', error)
-        }
-      }
-    }),
-  )
   function sample(x, z) {
     let u = cx * n + x / step,
       v = cy * n + z / step,

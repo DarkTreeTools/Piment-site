@@ -1,5 +1,5 @@
 // Projette le GPX, charge les tuiles et construit la scène de terrain.
-import { fitWater, filterVisibleDecks, bridgeShorelines } from './banks.js'
+import { fitWater, filterVisibleDecks, prepareRoadTiles, bridgeShorelines } from './banks.js'
 import { incidentReporter } from '../diagnostics.js'
 import { circumferenceM, unitsPerMetre } from '../geo.js'
 import { services, vegetation as PIMENT_PROPS } from '../config.js'
@@ -66,8 +66,9 @@ async function buildLand(
         })
         .finally(northDone)
   const atlasDone = timing.begin('Biomes')
-  let atlas = await biomeAtlas(cx, cy, mapScale, mapWidth, mapDepth)
-  atlasDone()
+  const atlasJob = biomeAtlas(cx, cy, mapScale, mapWidth, mapDepth).finally(atlasDone)
+  // Le catalogue et les tuiles peuvent démarrer avant le décodage des biomes.
+  atlasJob.catch(() => {})
   const sourceDone = timing.begin('Accès au catalogue cartographique')
   let template = local
     ? null
@@ -80,22 +81,44 @@ async function buildLand(
         })
   sourceDone()
   if (!template?.startsWith(services.osm.url)) template = null
-  const roadJob = Promise.resolve(matched).then(result => {
-    matched = result
-    return (
-      (matched &&
-        valNetwork(
-          matched,
+  const roadJob = Promise.resolve(matched)
+    .then(result => {
+      matched = result
+      return (
+        (matched &&
+          valNetwork(
+            matched,
+            projectX,
+            projectZ,
+            cx,
+            cy,
+            mapScale,
+            unitsPerMetre(mapScale, origin.lat),
+            mapWidth,
+            mapDepth,
+          )) ||
+        streetGraph(
+          groups,
+          template,
           projectX,
           projectZ,
           cx,
           cy,
           mapScale,
           unitsPerMetre(mapScale, origin.lat),
-          mapWidth,
-          mapDepth,
-        )) ||
-      streetGraph(
+          false,
+          signal,
+        ).catch(e => {
+          logIncident('OpenFreeMap', e)
+          return null
+        })
+      )
+    })
+    .then(async mapped => {
+      signal.throwIfAborted()
+      await completeMappedRoads(
+        mapped,
+        matched,
         groups,
         template,
         projectX,
@@ -103,15 +126,13 @@ async function buildLand(
         cx,
         cy,
         mapScale,
-        unitsPerMetre(mapScale, origin.lat),
-        false,
         signal,
-      ).catch(e => {
-        logIncident('OpenFreeMap', e)
-        return null
-      })
-    )
-  })
+      )
+      signal.throwIfAborted()
+      return { mapped, completeTiles: prepareRoadTiles(mapped, template, cx, cy, mapScale, signal) }
+    })
+  // L'import peut être abandonné avant que le terrain attende ces résultats.
+  roadJob.catch(() => {})
 
   // Keep polygon shorelines independent of biome pixels and estimated channel widths.
   const shoreCanvas = createCanvas(),
@@ -294,7 +315,7 @@ async function buildLand(
   })
   signal.throwIfAborted()
   tilesDone()
-  let north = await lookup
+  const [north, atlas] = await Promise.all([lookup, atlasJob])
   let pixels = ctx.getImageData(0, 0, 960, 960).data
   function kind(u, v) {
     let i = 4 * (Math.floor(u * 960) + 960 * Math.floor(v * 960))
@@ -555,8 +576,7 @@ async function buildLand(
 
   baseDone()
   const roadsDone = timing.begin('Attente réseau routier et raccords')
-  const mapped = await roadJob
-  await completeMappedRoads(mapped, matched, groups, template, projectX, projectZ, cx, cy, mapScale, signal)
+  const { mapped, completeTiles } = await roadJob
   roadsDone()
   signal.throwIfAborted()
   const network = mapped?.roads.length ? mapped : null
@@ -764,6 +784,7 @@ async function buildLand(
       waterTypes,
       urban,
       signal,
+      completeTiles,
     )
     signal.throwIfAborted()
 
