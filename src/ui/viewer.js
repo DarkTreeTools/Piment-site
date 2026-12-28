@@ -6,66 +6,20 @@ import { installMapShadows, alignMapShadows } from '../engine/shadows.js'
 import { protectCamera } from '../engine/camera.js'
 import { atmosphere } from '../engine/atmosphere.js'
 
-import {
-  sun,
-  waveTime,
-  fastTerrain,
-  mapLights,
-  lightMode,
-  reliefRatio,
-  configureCanvas,
-  setLightMode,
-  setReliefRatio,
-} from '../engine/context.js'
+import { sun, waveTime, mapLights, reliefRatio, configureCanvas, setReliefRatio } from '../engine/context.js'
 import { createCanvas } from './canvas.js'
 configureCanvas(createCanvas)
-try {
-  setLightMode(localStorage.getItem('piment.graphics') !== 'quality')
-} catch {
-  // volontaire : préférences locales facultatives
-}
 const $ = id => document.getElementById(id)
 const M = $('map')
 state.S = new T.Scene()
 state.C = new T.PerspectiveCamera(12, 1, 0.02, 500)
-state.R = new T.WebGLRenderer({ antialias: !lightMode, alpha: true })
+state.R = new T.WebGLRenderer({ antialias: true, alpha: true })
 state.R.shadowMap.enabled = true
 state.R.shadowMap.autoUpdate = false
 state.R.shadowMap.type = T.PCFShadowMap
 M.append(state.R.domElement)
-state.R.setPixelRatio(lightMode ? 1 : Math.min(devicePixelRatio, 2))
+state.R.setPixelRatio(Math.min(devicePixelRatio, 2))
 
-let movingLight = false,
-  settleTimer = 0,
-  lastMotionFrame = 0,
-  motionPixels = 510000,
-  slowFrames = 0
-function lightMotion() {
-  if (!lightMode) return
-  movingLight = true
-  clearTimeout(settleTimer)
-  settleTimer = setTimeout(() => {
-    movingLight = false
-    lastMotionFrame = slowFrames = 0
-    queueDraw()
-  }, 220)
-}
-function fitLightBuffer(w, h) {
-  if (!lightMode) return
-  if (movingLight) {
-    const now = performance.now(),
-      dt = now - lastMotionFrame
-    if (lastMotionFrame && dt > 35 && dt < 180) {
-      if (++slowFrames >= 4) {
-        motionPixels = Math.max(210000, Math.round(motionPixels * 0.72))
-        slowFrames = 0
-      }
-    } else slowFrames = 0
-    lastMotionFrame = now
-  }
-  const ratio = Math.min(1, Math.sqrt((movingLight ? motionPixels : 950000) / (w * h)))
-  if (state.R.getPixelRatio() !== ratio) state.R.setPixelRatio(ratio)
-}
 state.S.add(new T.HemisphereLight(0xffffff, 0xb5caba, 1.8))
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
 // Trace streamlines in map coordinates once, then move the dashes on the GPU.
@@ -78,13 +32,12 @@ function setWaterTime() {
 }
 let waterFrame
 function scheduleWater() {
-  if (!waterFrame && !document.hidden && !reduceMotion.matches && !lightMode && state.detailSpec?.land?.ink)
+  if (!waterFrame && !document.hidden && !reduceMotion.matches && state.detailSpec?.land?.ink)
     waterFrame = requestAnimationFrame(animateWater)
 }
 function animateWater() {
   waterFrame = 0
   scheduleWater()
-  if (lightMode) return
   if (document.hidden || reduceMotion.matches || frame || drag || performance.now() - lastRendered < 70)
     return
   if (!state.detailSpec?.land?.ink) return
@@ -159,8 +112,7 @@ const cascadeSwitch = $('cascadeSwitch')
 const shadowPreference = 'piment.cascades'
 
 function configureShadows(enabled) {
-  state.R.shadowMap.enabled = !lightMode
-  const cascades = !lightMode && supportsCascades && enabled
+  const cascades = supportsCascades && enabled
   for (const light of mapLights) {
     state.S.remove(light)
     light.shadow.dispose()
@@ -169,7 +121,7 @@ function configureShadows(enabled) {
   const resolutions = cascades ? shadows.cascades : shadows.single
   for (const resolution of resolutions) {
     const light = new T.DirectionalLight(0xffffff, 0)
-    light.castShadow = !lightMode
+    light.castShadow = true
     light.shadow.mapSize.set(resolution, resolution)
     light.shadow.autoUpdate = false
     light.shadow.bias = cascades ? -0.00002 : -0.00018
@@ -177,13 +129,8 @@ function configureShadows(enabled) {
     state.S.add(light)
   }
   cascadeSwitch.setAttribute('aria-checked', String(cascades))
-  $('lightSwitch').setAttribute('aria-checked', String(lightMode))
-  cascadeSwitch.disabled = lightMode || !supportsCascades
-  $('shadowMode').textContent = lightMode
-    ? 'Ombres au sol · Eau fixe'
-    : cascades
-      ? '3 cascades · Détail au zoom'
-      : 'Mode classique · 1 seule passe'
+  cascadeSwitch.disabled = !supportsCascades
+  $('shadowMode').textContent = cascades ? '3 cascades · Détail au zoom' : 'Mode classique · 1 seule passe'
   state.R.shadowMap.needsUpdate = true
 }
 let startWithCascades = true
@@ -193,25 +140,6 @@ try {
   // volontaire : préférences locales facultatives
 }
 configureShadows(startWithCascades)
-$('lightSwitch').onclick = () => {
-  setLightMode(!lightMode)
-  try {
-    localStorage.setItem('piment.graphics', lightMode ? 'light' : 'quality')
-  } catch {
-    // volontaire : préférences locales facultatives
-  }
-  clearTimeout(settleTimer)
-  movingLight = false
-  lastMotionFrame = slowFrames = 0
-  motionPixels = 510000
-  if (!lightMode) state.R.setPixelRatio(Math.min(devicePixelRatio, 2))
-  configureShadows(startWithCascades)
-  state.S.traverse(m => {
-    if (m.userData.lightCount != null) m.count = lightMode ? m.userData.lightCount : m.instanceMatrix.count
-    m.userData.switchContacts?.()
-  })
-  draw()
-}
 cascadeSwitch.onclick = () => {
   const enabled = mapLights.length === 1
   startWithCascades = enabled
@@ -317,12 +245,10 @@ M.addEventListener('keydown', e => {
 const exportButton = $('exportMap')
 for (const type of ['pointerdown', 'pointermove', 'pointerup', 'dblclick', 'wheel'])
   exportButton.addEventListener(type, e => e.stopPropagation())
-let exporting = false
 exportButton.onclick = () => {
   const original = state.R.getPixelRatio()
   const canvas = document.createElement('canvas')
   try {
-    exporting = true
     state.R.setPixelRatio(
       Math.min(
         2,
@@ -349,7 +275,6 @@ exportButton.onclick = () => {
       canvas.width - 20,
     )
   } finally {
-    exporting = false
     state.R.setPixelRatio(original)
     draw()
   }
@@ -373,8 +298,6 @@ function draw() {
     h = M.clientHeight,
     f = roadBase() / state.zoom
   if (!w || !h) return
-  fastTerrain.value = lightMode && movingLight
-  if (!exporting) fitLightBuffer(w, h)
   let ratio = state.R.getPixelRatio()
   if (overlay.width !== Math.floor(w * ratio) || overlay.height !== Math.floor(h * ratio)) {
     state.R.setSize(w, h, false)
@@ -549,10 +472,6 @@ function anchor(x, y, radius) {
     }
   return point
 }
-let wheelFrame = 0,
-  wheelDelta = 0,
-  wheelX = 0,
-  wheelY = 0
 M.addEventListener(
   'wheel',
   e => {
@@ -562,18 +481,7 @@ M.addEventListener(
     const delta = Math.max(-320, Math.min(320, e.deltaY * (e.deltaMode ? 16 : 1)))
     const x = e.clientX - box.left - box.width / 2,
       y = e.clientY - box.top - box.height / 2
-    if (!lightMode) return magnify(Math.exp(-delta * 0.0022), x, y)
-    lightMotion()
-    wheelDelta += delta
-    wheelX = x
-    wheelY = y
-    if (!wheelFrame)
-      wheelFrame = requestAnimationFrame(() => {
-        wheelFrame = 0
-        const factor = Math.exp(-Math.max(-640, Math.min(640, wheelDelta)) * 0.0022)
-        wheelDelta = 0
-        magnify(factor, wheelX, wheelY)
-      })
+    magnify(Math.exp(-delta * 0.0022), x, y)
   },
   { passive: false },
 )
@@ -599,7 +507,6 @@ M.onpointermove = e => {
   }
   drag.x = e.clientX
   drag.y = e.clientY
-  lightMotion()
   queueDraw()
 }
 M.onpointerup =
@@ -707,9 +614,7 @@ export {
   setRoadScale,
   initialPitch,
   mapPoint,
-  lightMode,
   setRelief,
-  fastTerrain,
   waveTime,
   mapLights,
   reliefRatio,

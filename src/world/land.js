@@ -22,7 +22,6 @@ import { identifyDecks } from './bridges.js'
 import { gradeRoads } from './roads.js'
 import { roadEnvelope } from './bends.js'
 import { replaceShader } from '../shaders.js'
-import { lightMode } from '../engine/context.js'
 
 async function buildLand(
   xml,
@@ -1425,7 +1424,6 @@ async function buildLand(
     const start = performance.now(),
       n = 1024,
       data = terrainShade,
-      lite = data.slice(),
       sx = n / mapWidth,
       sz = n / mapDepth
     let count = 0
@@ -1469,17 +1467,12 @@ async function buildLand(
             const id = j * n + h
             const shade = Math.round(255 * t * t * (3 - 2 * t))
             data[id] = Math.max(data[id], shade)
-            if (i < (m.userData.lightCount ?? m.count)) lite[id] = Math.max(lite[id], shade)
           }
         count++
       }
     })
-    const tex = new T.DataTexture(lightMode ? lite : data, n, n, T.RedFormat)
+    const tex = new T.DataTexture(data, n, n, T.RedFormat)
     hd.geometry.addEventListener('dispose', () => tex.dispose())
-    hd.userData.switchContacts = () => {
-      tex.image.data = lightMode ? lite : data
-      tex.needsUpdate = true
-    }
     tex.magFilter = T.LinearFilter
     tex.minFilter = T.LinearMipmapLinearFilter
     tex.generateMipmaps = true

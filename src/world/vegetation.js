@@ -1,7 +1,6 @@
 import { naturalProfiles, buildTown, propNoise } from './town.js'
 import { T, tau, V } from '../engine/math.js'
 import { replaceShader } from '../shaders.js'
-import { fastTerrain, lightMode } from '../engine/context.js'
 import { varyFinish } from '../engine/atmosphere.js'
 import { vegetation as PIMENT_PROPS } from '../config.js'
 function naturalType(tags) {
@@ -115,14 +114,13 @@ function naturalMaterial(material, mask, width, height, spanX, spanZ, landColors
         )
       shader.fragmentShader = 'varying vec3 groundPos;\n' + shader.fragmentShader
     }
-    shader.uniforms.fastTerrain = fastTerrain
     shader.uniforms.habitatColors = { value: blend.base }
     shader.uniforms.habitatPatterns = { value: blend.patterns }
     shader.uniforms.naturalGrid = { value: new T.Vector2(width, height) }
     shader.uniforms.naturalMask = { value: texture }
     shader.uniforms.naturalSpan = { value: new T.Vector2(spanX, spanZ) }
     shader.fragmentShader =
-      'uniform bool fastTerrain;uniform sampler2D habitatColors,habitatPatterns;uniform vec2 naturalGrid;uniform sampler2D naturalMask;uniform vec2 naturalSpan;\n' +
+      'uniform sampler2D habitatColors,habitatPatterns;uniform vec2 naturalGrid;uniform sampler2D naturalMask;uniform vec2 naturalSpan;\n' +
       replaceShader(
         shader.fragmentShader,
         '#include <color_fragment>',
@@ -134,10 +132,7 @@ function naturalMaterial(material, mask, width, height, spanX, spanZ, landColors
       // Shared with farm and city overlays after the detail branch.
       float edgeNoise=0.;
       vec2 edgeShift=vec2(0.);
-      if(fastTerrain){
-        vec4 soilBase=texture2D(habitatColors,habitatUV);
-        if(boundary && habitatId>1.5 && soilBase.a>.001)diffuseColor.rgb=soilBase.rgb/soilBase.a;
-      }else{
+      {
       vec2 terrainUV=groundPos.xz*13.;
       float scaleFade=1.-smoothstep(.3,1.5,length(fwidth(terrainUV)));
       // World-space noise gives the transition a broken edge without moving the geometry.
@@ -631,21 +626,6 @@ function miniBatch(parent, items, scale, near = false) {
     groups.get(item.name).push(item)
   }
   for (let [name, rows] of groups) {
-    // Partition once in world space. Both modes use the same buffers and positions.
-    const small = /^(herbes|fleurs|lichen|sphaigne|oyat|linaigrette|roseaux|quenouille|vigne)$/.test(name)
-    const tree =
-      /^(sapin|epinette|pin|erable|bouleau|chene|saule|buisson|peuplier|pommier|genévrier|aulne)$/.test(name)
-    let keep = rows.length
-    if (rows.length > 12) {
-      const fraction = small ? 0.09 : tree ? 0.3 : rows.length > 100 ? 0.62 : 1
-      if (fraction < 1) {
-        const selected = [],
-          rest = []
-        for (const item of rows) (propNoise(item.x, item.z, 91) < fraction ? selected : rest).push(item)
-        keep = selected.length
-        rows = selected.concat(rest)
-      }
-    }
     let m = new T.InstancedMesh(
       miniModel(name),
       new T.MeshStandardMaterial({
@@ -658,8 +638,6 @@ function miniBatch(parent, items, scale, near = false) {
       rows.length,
     )
     m.name = 'Biome · ' + name
-    m.userData.lightCount = keep
-    m.count = lightMode ? keep : rows.length
     if (!near) varyFinish(m, m.material)
     rows.forEach(({ x, y, z, size = 1, yaw: fixed }, i) => {
       let plant =

@@ -1,7 +1,7 @@
 import { T, V } from './math.js'
 import { replaceShader } from '../shaders.js'
 import { state } from '../state.js'
-import { lightMode, mapLights, sun } from './context.js'
+import { mapLights, sun } from './context.js'
 
 function installMapShadows() {
   const chunk = T.ShaderChunk.lights_fragment_begin
@@ -51,13 +51,6 @@ function installMapShadows() {
 // The sun supplies direction and color. Only the first cascade contributes light.
 
 function alignMapShadows(focus, width) {
-  if (lightMode) {
-    const light = mapLights[0]
-    light.color.copy(sun.color)
-    light.intensity = sun.intensity
-    light.position.copy(sun.position)
-    return
-  }
   const axis = sun.position.clone().normalize()
   const right = new V(axis.z, 0, -axis.x)
   if (right.lengthSq() < 1e-8) right.set(1, 0, 0)

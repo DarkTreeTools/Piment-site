@@ -384,42 +384,6 @@ aside {
 #cascadeSwitch[aria-checked='true'] i:before {
   transform: translateX(14px);
 }
-#lightSwitch {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  padding: 3px 0;
-  background: transparent;
-  color: inherit;
-  font: 700 13px system-ui;
-  border: 0;
-  border-radius: 4px;
-}
-#lightSwitch i {
-  display: block;
-  width: 34px;
-  height: 20px;
-  border-radius: 12px;
-  background: #687d79;
-  padding: 3px;
-  box-sizing: border-box;
-}
-#lightSwitch i:before {
-  content: '';
-  display: block;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: white;
-}
-#lightSwitch[aria-checked='true'] i {
-  background: #165b50;
-}
-#lightSwitch[aria-checked='true'] i:before {
-  transform: translateX(14px);
-}
 #cascadeSwitch:disabled {
   display: none;
 }
