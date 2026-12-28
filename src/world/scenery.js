@@ -161,7 +161,6 @@ function sceneryMap(cx, cy, s, w, d) {
   function render(scene, hd, net, unit, factor, raw, pixel, ink, roadFree) {
     const { sample, wetAt } = hd.userData,
       decks = [],
-      pins = [],
       step = 0.012
     // Join clipped tile edges before testing water. Keep nearby parallel lanes separate.
     const paths = []
@@ -357,14 +356,6 @@ function sceneryMap(cx, cy, s, w, d) {
           scenic: true,
         })
         decks.push(deck)
-        pins.push({
-          x: mid.x,
-          z: mid.z,
-          y: mid.y,
-          label: path.artery ? 'Pont de décor estimé' : 'Pont hors parcours',
-          model: Math.round(length / unit) + ' m',
-          span: length,
-        })
       }
     }
     if (decks.length) {
@@ -390,7 +381,6 @@ function sceneryMap(cx, cy, s, w, d) {
     for (let p of falls) {
       p.y = sample(p.x, p.z)
       if (!Number.isFinite(p.y)) continue
-      pins.push(p)
       if (p.label === 'Chute cartographiée' && !(p.height >= 10)) continue
       let best = 0,
         dx = 0,
@@ -449,7 +439,7 @@ function sceneryMap(cx, cy, s, w, d) {
       hd.geometry.addEventListener('dispose', () => foamMap.dispose())
     }
 
-    hd.userData.scenery = { pins, falls, decks, candidates, rapids }
+    hd.userData.scenery = { falls, decks, candidates, rapids }
   }
   return { tile, render, waterfall, falls }
 }

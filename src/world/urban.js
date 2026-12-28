@@ -892,7 +892,6 @@ function townGrid(nx, nz) {
     miniBatch(scene, list, 0.041 * modelAssetScale)
     hd.userData.towns = {
       stats,
-      pins,
       models: [...new Set(list.map(p => p.name.split('~')[0]))],
       summary,
       centres,

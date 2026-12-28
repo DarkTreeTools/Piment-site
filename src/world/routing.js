@@ -812,7 +812,6 @@ async function completeMappedRoads(mapped, matched, groups, template, X, Z, cx, 
       link.line[link.line.length - 1] = end.point
       mapped.roads.push(link)
       mapped.remaining--
-      ;(mapped.unverified ??= []).push([group[l].d, group[r].d, !!link.preview])
     }
   }
 }
