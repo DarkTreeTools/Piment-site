@@ -1,56 +1,245 @@
-<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Piment</title>
-<link rel="stylesheet" href="css/style.css">
-<div id="rideLoading" role="status" aria-live="polite" hidden><div>
-<svg viewBox="0 0 100 64" fill="none" stroke="#163438" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-<defs><g id="bicycleWheel">
-<circle r="17" stroke-width="4"/><path d="M-15 0H15M0-15V15M-10.6-10.6L10.6 10.6M-10.6 10.6L10.6-10.6" stroke="#83a7a6" stroke-width="1.6"/>
-<path d="M0-17A17 17 0 0 1 10-13.75" stroke="#ff633a" stroke-width="4"/>
-</g></defs>
-<g transform="translate(21 41)"><g class="wheel"><use href="#bicycleWheel"/></g></g>
-<g transform="translate(79 41)"><g class="wheel"><use href="#bicycleWheel"/></g></g>
-<path d="M21 41L39 17H67L49 41H21M49 41L36 10M79 41L64 9" stroke="#f34827" stroke-width="4.5"/>
-<path d="M29 9H41M64 9H73Q81 9 77 16L74 18" stroke-width="4"/>
-<circle cx="49" cy="41" r="5" fill="#fffefa" stroke-width="3"/>
-<g transform="translate(49 41)"><g class="crank" stroke-width="2.8"><path d="M0-8V8M-3 8H3M-3-8H3"/></g></g>
-</svg><div>Préparation de la ride…<small id="loadStep">Lecture du GPX</small></div></div></div>
-<header><strong style="color:#fffefa;text-shadow:0 1px 5px #163438b0">🌶️ Piment</strong><div> <button id=importer title="Relief automatique · les tuiles de la zone sont demandées à Mapzen (AWS), OpenFreeMap et ArcGIS (zone de la carte). Valhalla public reçoit automatiquement les coordonnées si la reconnaissance locale échoue.">↑ Importer un GPX</button> <button id=create>＋ Créer une ride</button></div></header><input type=file hidden id=file accept=".gpx,application/gpx+xml"><div id=notice role=status hidden></div>
-<div id=map><button id="expand" aria-label="Plein écran" title="Plein écran" aria-pressed="false">
-<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-<path id="expandIcon" d="M2 7V2H7M13 2H18V7M18 13V18H13M7 18H2V13"/>
-<path id="collapseIcon" d="M7 2V7H2M18 7H13V2M13 18V13H18M2 13H7V18"/>
-</svg></button>
+<!doctype html>
+<html lang="fr">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>
+    Piment
+  </title>
+  <link rel="stylesheet" href="css/style.css" />
+  <div id="rideLoading" role="status" aria-live="polite" hidden>
+    <div>
+      <svg
+        viewBox="0 0 100 64"
+        fill="none"
+        stroke="#163438"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <defs>
+          <g id="bicycleWheel">
+            <circle r="17" stroke-width="4" />
+            <path
+              d="M-15 0H15M0-15V15M-10.6-10.6L10.6 10.6M-10.6 10.6L10.6-10.6"
+              stroke="#83a7a6"
+              stroke-width="1.6"
+            />
+            <path d="M0-17A17 17 0 0 1 10-13.75" stroke="#ff633a" stroke-width="4" />
+          </g>
+        </defs>
+        <g transform="translate(21 41)">
+          <g class="wheel"><use href="#bicycleWheel" /></g>
+        </g>
+        <g transform="translate(79 41)">
+          <g class="wheel"><use href="#bicycleWheel" /></g>
+        </g>
+        <path d="M21 41L39 17H67L49 41H21M49 41L36 10M79 41L64 9" stroke="#f34827" stroke-width="4.5" />
+        <path d="M29 9H41M64 9H73Q81 9 77 16L74 18" stroke-width="4" />
+        <circle cx="49" cy="41" r="5" fill="#fffefa" stroke-width="3" />
+        <g transform="translate(49 41)">
+          <g class="crank" stroke-width="2.8"><path d="M0-8V8M-3 8H3M-3-8H3" /></g>
+        </g>
+      </svg>
+      <div>Préparation de la ride…<small id="loadStep">Lecture du GPX</small></div>
+    </div>
+  </div>
+  <header>
+    <strong style="color: #fffefa; text-shadow: 0 1px 5px #163438b0">🌶️ Piment</strong>
+    <div>
+      <button id="importer" aria-haspopup="dialog" title="Choisir entre mode privé et carte enrichie">
+        ↑ Importer un GPX
+      </button>
+      <button id="create">＋ Créer une ride</button>
+    </div>
+  </header>
+  <dialog id="importOptions" aria-labelledby="importTitle">
+    <h2 id="importTitle">Importer un GPX</h2>
+    <p>Le fichier est lu dans votre navigateur. Choisissez comment créer la carte.</p>
+    <button id="choosePrivate" autofocus>Mode privé</button>
+    <p>
+      Le tracé reste sur cet appareil. Relief intégré ou estimé à partir du GPX, sans requête cartographique
+      ni recalage sur les routes.
+    </p>
+    <button id="chooseOnline">Carte enrichie</button>
+    <p>
+      Les services cartographiques reçoivent la zone du parcours. Si le service local échoue, Valhalla public
+      reçoit les coordonnées du tracé. Les options OSM peuvent interroger Overpass et Wikidata.
+    </p>
+    <a href="credits.html" target="_blank" rel="noopener noreferrer">Confidentialité et sources</a>
+    <button id="cancelImport">Annuler</button>
+  </dialog>
+  <input type="file" hidden id="file" accept=".gpx,application/gpx+xml" />
+  <div id="notice" role="status" hidden></div>
+  <div id="map">
+    <button id="expand" aria-label="Plein écran" title="Plein écran" aria-pressed="false">
+      <svg
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path id="expandIcon" d="M2 7V2H7M13 2H18V7M18 13V18H13M7 18H2V13" />
+        <path id="collapseIcon" d="M7 2V7H2M18 7H13V2M13 18V13H18M2 13H7V18" />
+      </svg>
+    </button>
 
-<div class=tag id=start>⚑ Départ</div><div class=tag id=peak></div></div>
-<nav><button id=plus aria-label="Zoom avant">+</button><button id=minus aria-label="Zoom arrière">−</button><button id=reset aria-label="Réinitialiser">↺</button><span id=mag></span><div id="reliefChoices" hidden role="group" aria-label="Amplification du relief de la maquette"><b>Relief</b><button type="button" data-height="1" aria-pressed="false">1×</button><button type="button" data-height="2" aria-pressed="false">2×</button><button type="button" data-height="4" aria-pressed="true">4×</button></div><div id="shadowChoice"><button type="button" id="lightSwitch" role="switch" aria-checked="true" aria-describedby="shadowMode"><span>Mode Light</span><i aria-hidden="true"></i></button><button type="button" id="cascadeSwitch" role="switch" aria-checked="true" aria-label="Ombres en cascade" aria-describedby="shadowMode"><span>Ombres en cascade</span><i aria-hidden="true"></i></button><small id="shadowMode"></small></div><details><summary>Commandes</summary>Clic gauche · orbite<br>Molette · zoom<br>Bouton du milieu ou Maj + glisser · déplacement<br>Double-clic sur la route · zoom ciblé<br>Clic sur le profil · cadrer le parcours</details><label style="display:flex;align-items:center;gap:8px;width:100%;font-size:13px;margin-top:6px;font-weight:700">☀ Heure locale<input id="solarRange" type="range" min="0" max="1439" step="1" style="flex:1;min-width:65px;width:100px;padding:0;accent-color:#165b50;cursor:pointer"><output id="solarHour" style="font-variant-numeric:tabular-nums"></output></label><button id="seeSun" style="font-size:12px;padding:5px 9px;background:#edf4f3;color:#165b50;margin-top:5px">☀ Voir le soleil</button></nav>
-<section><article><small>Profil du dénivelé</small><b id=read>Aucun parcours</b></article><svg viewBox="0 0 600 85" preserveAspectRatio=none><defs><linearGradient id=g x2="0" y2="1"><stop stop-color="#ff734a"/><stop offset="1" stop-color="#ffe7cc"/></linearGradient></defs><path id=area fill="url(#g)" stroke="#f34827" stroke-width="2"/><path id=line stroke="#143234" stroke-width="2"/></svg><article id=info><span></span><span></span><span></span><span></span><span></span><span></span></article></section>
-<aside><div id=card><small>Vélo de route · GPX</small><h1>Aucun parcours</h1><div id=detail hidden></div><label style="display:flex;align-items:center;font-size:12px;gap:6px" title="Envoie les positions approximatives des ponts inconnus à Overpass et les identifiants à Wikidata lors du prochain import"><input type=checkbox style="width:auto;margin:0" id=bridgeLookup> Ponts OSM+</label><div id=terrain><p>Importez un fichier GPX pour générer la carte 3D du parcours.</p></div><p id=when></p>
-<details style="font-size:13px;margin-top:-8px;cursor:pointer"><summary id=sunText></summary><input type=datetime-local aria-label="Date et heure du départ" id=solarInput><button id=nowSun style="padding:6px 10px;margin:5px 0">Maintenant</button><br><span id=source></span></details><article><b id=heat>🌶️🌶️🌶️　3/5</b><em>On s’attend</em></article><hr>
-<article>Distance <b>—</b></article><article>Dénivelé positif <b>—</b></article><article>Vitesse moyenne <b id=speed>27–29 km/h</b></article><article>Durée estimée <b id=duration>—</b></article><hr>
-<article><div id=people><i>AL</i><i style="background:#adddec">JB</i><i style="background:#dfcafc">MJ</i><i style="background:#adebc7">+2</i></div><b id=count>5 / 8 cyclistes</b></article>
-<button class=main id=join>Rejoindre la ride　→</button></div>
-<form hidden id=edit><small>Nouvelle ride</small><h1>Aucun parcours</h1><span id=summary>—</span> · On s’attend
-<label>Départ<input required type=datetime-local id=date></label><label>Intensité<select id=level></select></label><label>Places<input type=number id=places min=2 max=50 value=8 required></label><button class=main>Créer ma ride</button><button type=button id=cancel style="background:none;color:inherit;width:100%">Annuler</button></form></aside>
-<script src="lib/delaunator.js"></script>
-<script src="lib/proj4.js"></script>
-<script src="lib/lerc.js"></script>
-<script src="lib/lerc-wasm.js"></script>
-<script src="lib/three.js"></script>
-<script src="lib/tz-lookup.js"></script>
-<script src="lib/vector-tile.js"></script>
-<script src="data/relief-quebec-v1.js"></script>
-<script src="data/ephemeris.js"></script>
-<script src="src/data.js"></script>
-<script src="src/viewer.js"></script>
-<script src="src/sky.js"></script>
-<script src="src/ride.js"></script>
-<script src="src/scenery.js"></script>
-<script src="src/land.js"></script>
-<script src="src/town.js"></script>
-<script src="src/vegetation.js"></script>
-<script src="src/farm.js"></script>
-<script src="src/urban.js"></script>
-<script src="src/routing.js"></script>
-<script src="src/roads.js"></script>
-<script src="src/bridges.js"></script>
-<script src="src/atlases.js"></script>
+    <div class="tag" id="start">⚑ Départ</div>
+    <div class="tag" id="peak"></div>
+  </div>
+  <nav>
+    <button id="plus" aria-label="Zoom avant">+</button><button id="minus" aria-label="Zoom arrière">−</button
+    ><button id="reset" aria-label="Réinitialiser">↺</button><span id="mag"></span>
+    <div id="reliefChoices" hidden role="group" aria-label="Amplification du relief de la maquette">
+      <b>Relief</b><button type="button" data-height="1" aria-pressed="false">1×</button
+      ><button type="button" data-height="2" aria-pressed="false">2×</button
+      ><button type="button" data-height="4" aria-pressed="true">4×</button>
+    </div>
+    <div id="shadowChoice">
+      <button type="button" id="lightSwitch" role="switch" aria-checked="true" aria-describedby="shadowMode">
+        <span>Mode Light</span><i aria-hidden="true"></i></button
+      ><button
+        type="button"
+        id="cascadeSwitch"
+        role="switch"
+        aria-checked="true"
+        aria-label="Ombres en cascade"
+        aria-describedby="shadowMode"
+      >
+        <span>Ombres en cascade</span><i aria-hidden="true"></i></button
+      ><small id="shadowMode"></small>
+    </div>
+    <details>
+      <summary>Commandes</summary>
+      Clic gauche · orbite<br />Molette · zoom<br />Bouton du milieu ou Maj + glisser · déplacement<br />Double-clic
+      sur la route · zoom ciblé<br />Clic sur le profil · cadrer le parcours
+    </details>
+    <label
+      style="
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        font-size: 13px;
+        margin-top: 6px;
+        font-weight: 700;
+      "
+      >☀ Heure locale<input
+        id="solarRange"
+        type="range"
+        min="0"
+        max="1439"
+        step="1"
+        style="
+          flex: 1;
+          min-width: 65px;
+          width: 100px;
+          padding: 0;
+          accent-color: #165b50;
+          cursor: pointer;
+        " /><output id="solarHour" style="font-variant-numeric: tabular-nums"></output></label
+    ><button
+      id="seeSun"
+      style="font-size: 12px; padding: 5px 9px; background: #edf4f3; color: #165b50; margin-top: 5px"
+    >
+      ☀ Voir le soleil
+    </button>
+  </nav>
+  <section>
+    <article><small>Profil du dénivelé</small><b id="read">Aucun parcours</b></article>
+    <svg viewBox="0 0 600 85" preserveAspectRatio="none">
+      <defs>
+        <linearGradient id="g" x2="0" y2="1">
+          <stop stop-color="#ff734a" />
+          <stop offset="1" stop-color="#ffe7cc" />
+        </linearGradient>
+      </defs>
+      <path id="area" fill="url(#g)" stroke="#f34827" stroke-width="2" />
+      <path id="line" stroke="#143234" stroke-width="2" />
+    </svg>
+    <article id="info">
+      <span></span><span></span><span></span><span></span><span></span><span></span>
+    </article>
+  </section>
+  <aside>
+    <div id="card">
+      <small
+        >Vélo de route · GPX ·
+        <a href="credits.html" target="_blank" rel="noopener noreferrer">Sources</a></small
+      >
+      <h1>Aucun parcours</h1>
+      <div id="detail" hidden></div>
+      <details id="diagnostics" hidden>
+        <summary aria-live="polite"></summary>
+        <ul></ul>
+      </details>
+      <label
+        style="display: flex; align-items: center; font-size: 12px; gap: 6px"
+        title="Envoie les positions approximatives des ponts inconnus à Overpass et les identifiants à Wikidata lors du prochain import"
+        ><input type="checkbox" style="width: auto; margin: 0" id="bridgeLookup" /> Ponts OSM+</label
+      >
+      <div id="terrain"><p>Importez un fichier GPX pour générer la carte 3D du parcours.</p></div>
+      <p id="when"></p>
+      <details style="font-size: 13px; margin-top: -8px; cursor: pointer">
+        <summary id="sunText"></summary>
+        <input type="datetime-local" aria-label="Date et heure du départ" id="solarInput" /><button
+          id="nowSun"
+          style="padding: 6px 10px; margin: 5px 0"
+        >
+          Maintenant</button
+        ><br /><span id="source"></span>
+      </details>
+      <article><b id="heat">🌶️🌶️🌶️　3/5</b><em>On s’attend</em></article>
+      <hr />
+      <article>Distance <b>—</b></article>
+      <article>Dénivelé positif <b>—</b></article>
+      <article>Vitesse moyenne <b id="speed">27–29 km/h</b></article>
+      <article>Durée estimée <b id="duration">—</b></article>
+      <hr />
+      <article>
+        <div id="people">
+          <i>AL</i><i style="background: #adddec">JB</i><i style="background: #dfcafc">MJ</i
+          ><i style="background: #adebc7">+2</i>
+        </div>
+        <b id="count">5 / 8 cyclistes</b>
+      </article>
+      <button class="main" id="join">Rejoindre la ride　→</button>
+    </div>
+    <form hidden id="edit">
+      <small>Nouvelle ride</small>
+      <h1>Aucun parcours</h1>
+      <span id="summary">—</span> · On s’attend
+      <label>Départ<input required type="datetime-local" id="date" /></label
+      ><label>Intensité<select id="level"></select></label
+      ><label>Places<input type="number" id="places" min="2" max="50" value="8" required /></label
+      ><button class="main">Créer ma ride</button
+      ><button type="button" id="cancel" style="background: none; color: inherit; width: 100%">
+        Annuler
+      </button>
+    </form>
+  </aside>
+  <script src="lib/delaunator.js"></script>
+  <script src="lib/proj4.js"></script>
+  <script src="lib/lerc.js"></script>
+  <script src="lib/lerc-wasm.js"></script>
+  <script src="lib/three.js"></script>
+  <script src="lib/tz-lookup.js"></script>
+  <script src="lib/vector-tile.js"></script>
+  <script src="data/relief-quebec-v1.js"></script>
+  <script src="data/ephemeris.js"></script>
+  <script src="src/diagnostics.js"></script>
+  <script src="src/data.js"></script>
+  <script src="src/viewer.js"></script>
+  <script src="src/sky.js"></script>
+  <script src="src/ride.js"></script>
+  <script src="src/scenery.js"></script>
+  <script src="src/land.js"></script>
+  <script src="src/town.js"></script>
+  <script src="src/vegetation.js"></script>
+  <script src="src/farm.js"></script>
+  <script src="src/urban.js"></script>
+  <script src="src/routing.js"></script>
+  <script src="src/roads.js"></script>
+  <script src="src/bridges.js"></script>
+  <script src="src/atlases.js"></script>
 </html>

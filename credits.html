@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Sources et confidentialité · Piment</title>
+    <style>
+      body {
+        font:
+          1rem/1.6 system-ui,
+          sans-serif;
+        background: #faf8ef;
+        color: #143234;
+        margin: 0;
+      }
+      main {
+        max-width: 44rem;
+        margin: auto;
+        padding: 2rem 6vw 5rem;
+      }
+      h1,
+      h2 {
+        line-height: 1.15;
+        margin-top: 1.5em;
+      }
+      a {
+        color: #075f60;
+        text-underline-offset: 0.18em;
+      }
+      header {
+        font-weight: 750;
+        font-size: 1.2rem;
+        border-bottom: 1px solid #cddad2;
+        padding-bottom: 1rem;
+      }
+      li {
+        margin: 0.7em 0;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header><a href="./">🌶️ Piment</a></header>
+      <h1>Votre parcours et vos données</h1>
+      <p>
+        Le fichier GPX est lu dans votre navigateur. Piment ne le dépose pas sur un serveur. Vous choisissez
+        le traitement avant chaque import.
+      </p>
+      <h2>Mode privé</h2>
+      <p>
+        Le navigateur dessine la trace avec le relief déjà intégré ou les altitudes du fichier. Sans altitude
+        ni relief intégré, la trace reste à plat. Piment ne demande ni tuiles régionales ni données externes
+        pour cet import. La carte contient donc moins de détails.
+      </p>
+      <p>
+        L’ouverture du site nécessite toujours une connexion à GitHub Pages. L’hébergeur reçoit notamment
+        votre adresse IP. Ce choix ne supprime pas les données déjà transmises lors d’un import précédent.
+      </p>
+      <h2>Carte enrichie</h2>
+      <ul>
+        <li>
+          Valhalla est d’abord recherché sur votre appareil (127.0.0.1:8002). En cas d’échec, le serveur
+          public valhalla1.openstreetmap.de reçoit des coordonnées du tracé, sans les heures ni les altitudes.
+          Ces points peuvent révéler un domicile.
+        </li>
+        <li>
+          Les tuiles ou limites demandées à GitHub Pages, Mapzen sur AWS, OpenFreeMap, ArcGIS, Agriculture et
+          Agroalimentaire Canada et USDA renseignent sur le secteur parcouru. Les fournisseurs reçoivent aussi
+          les informations de connexion, dont votre adresse IP.
+        </li>
+        <li>
+          Avec Ponts OSM+, Overpass reçoit les positions approximatives des ponts et Wikidata leurs
+          identifiants. Affiner les forêts transmet les limites de la carte à Overpass.
+        </li>
+      </ul>
+      <p>
+        Le navigateur peut conserver les résultats de recalage dans le stockage de session de l’onglet. Les
+        préférences graphiques sont enregistrées localement. Le journal des incidents est réinitialisé à
+        chaque import. Les services tiers appliquent leurs propres règles de conservation.
+      </p>
+      <h2>Sources et droits</h2>
+      <p>
+        © 2026 Piment. Tous droits réservés pour le code original. <a href="LICENSE">Mention complète</a>.
+      </p>
+      <p>
+        Cartographie <a href="https://openfreemap.org/">OpenFreeMap</a> ©
+        <a href="https://openmaptiles.org/">OpenMapTiles</a> ©
+        <a href="https://www.openstreetmap.org/copyright">contributeurs OpenStreetMap</a> (ODbL). Relief
+        Mapzen et Tilezen. Éphémérides NASA/JPL Horizons.
+      </p>
+      <p>
+        © Gouvernement du Québec, MRNF et La Financière agricole du Québec. Domaines bioclimatiques rastérisés
+        et parcelles simplifiées. © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data
+        (2021) processed by ESA WorldCover consortium. Données adaptées sous
+        <a href="https://creativecommons.org/licenses/by/4.0/deed.fr">CC BY 4.0</a>.
+      </p>
+      <p>
+        <a href="data/ATTRIBUTION.md">Toutes les sources et transformations</a> ·
+        <a href="lib/THIRD_PARTY.md">Bibliothèques et licences</a>
+      </p>
+    </main>
+  </body>
+</html>
