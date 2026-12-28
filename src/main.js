@@ -9,3 +9,5 @@ import { state } from './state.js'
 if (new URLSearchParams(location.search).has('test')) {
   window.piment = { importWithRelief, parseGPX, biomeAtlas, fieldAtlas, incidents, state }
 }
+
+export { importWithRelief }

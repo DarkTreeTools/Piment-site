@@ -7,14 +7,6 @@ import { parseGPX } from '../world/gpx.js'
 import { automaticBike } from '../world/routing.js'
 
 state.importNumber = 0
-// Le clic doit rester synchrone pour ouvrir le sélecteur natif, notamment sur Safari.
-const fileInput = $('file')
-$('importer').onclick = () => fileInput.click()
-fileInput.onchange = () => {
-  const file = fileInput.files[0]
-  fileInput.value = ''
-  if (file) return importWithRelief(file)
-}
 $('map').ondragover = event => {
   if (event.dataTransfer.types.includes('Files')) event.preventDefault()
 }
