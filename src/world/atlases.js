@@ -91,7 +91,7 @@ function cyclingProfile(groups, project, valid) {
   return { lines, localGrid, bind }
 }
 
-async function northAtlas(cx, cy, s, w, d, minWidth) {
+async function northAtlas(cx, cy, s, w, d, minWidth, signal) {
   const logIncident = incidentReporter()
   const lon = u => 360 * (cx + ((u - 0.5) * w) / s - 0.5),
     lat = v => (180 / PI) * Math.atan(Math.sinh(tau * (0.5 - cy - ((v - 0.5) * d) / s)))
@@ -144,7 +144,7 @@ async function northAtlas(cx, cy, s, w, d, minWidth) {
         resultOffset: features.length,
         resultRecordCount: 1000,
       })
-      let json = await requestData(url + '/query?' + q).then(r => r.json())
+      let json = await requestData(url + '/query?' + q, signal).then(r => r.json())
       if (!json.features) throw Error(json.error?.message || key)
       features.push(...json.features)
       if (!json.exceededTransferLimit || !json.features.length) break
@@ -213,7 +213,9 @@ async function northAtlas(cx, cy, s, w, d, minWidth) {
           let key = jobs.pop(),
             [x, y] = key.split(',')
           try {
-            let buf = await requestData(nalURL + '/tile/' + z + '/' + y + '/' + x).then(r => r.arrayBuffer())
+            let buf = await requestData(nalURL + '/tile/' + z + '/' + y + '/' + x, signal).then(r =>
+              r.arrayBuffer(),
+            )
             let decoded = Lerc.decode(buf)
             tiles.set(key, decoded.pixels[0])
           } catch (e) {

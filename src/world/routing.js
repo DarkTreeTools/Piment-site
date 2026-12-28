@@ -32,9 +32,10 @@ function decodeRoadShape(encoded) {
   }
   return out
 }
-async function matchBike(groups, host, current = () => true) {
+async function matchBike(groups, host, current = () => true, signal) {
   if (host === valLocal) {
     let status = await request(host + '/status', {
+      signal,
       timeoutMs: limits.localMs,
       credentials: 'omit',
       redirect: 'error',
@@ -81,6 +82,7 @@ async function matchBike(groups, host, current = () => true) {
         ...(host === valDemo ? { 'X-Client-Id': 'Piment-cyclisme-prototype' } : {}),
       },
       body: JSON.stringify(body),
+      signal,
       timeoutMs: limits.matchMs,
       credentials: 'omit',
       redirect: 'error',
@@ -90,7 +92,7 @@ async function matchBike(groups, host, current = () => true) {
     let result = await r.json(),
       points = decodeRoadShape(result.shape)
     if (!result.edges?.length) throw Error('Aucune route reconnue')
-    parts.push(await repairBikeGaps({ points, edges: result.edges }, host, current))
+    parts.push(await repairBikeGaps({ points, edges: result.edges }, host, current, signal))
   }
   return { parts, source: host === valLocal ? 'local' : 'public' }
 }
@@ -184,7 +186,7 @@ function valNetwork(match, X, Z, cx, cy, s, unit, w, d) {
       }
     : null
 }
-async function automaticBike(groups, current, progress) {
+async function automaticBike(groups, current, progress, signal) {
   let key
   try {
     let data = JSON.stringify(groups.map(g => g.map(p => [p.lat, p.lon])))
@@ -195,13 +197,14 @@ async function automaticBike(groups, current, progress) {
   } catch {
     // volontaire : lecture du cache facultative
   }
-  for (let host of [valLocal, valDemo]) {
+  const localSite = ['localhost', '127.0.0.1', '[::1]'].includes(globalThis.location?.hostname)
+  for (let host of localSite ? [valLocal, valDemo] : [valDemo]) {
     if (!current()) return null
     progress(
       host === valLocal ? 'Valhalla local · Vélo de route…' : 'Valhalla public · Envoi des coordonnées…',
     )
     try {
-      let result = await matchBike(groups, host, current)
+      let result = await matchBike(groups, host, current, signal)
       if (key && !result.parts.some(p => p.remaining))
         try {
           sessionStorage.setItem(key, JSON.stringify(result))
@@ -217,7 +220,7 @@ async function automaticBike(groups, current, progress) {
   return null
 }
 
-async function repairBikeGaps(part, host, current) {
+async function repairBikeGaps(part, host, current, signal) {
   const { points, edges } = part,
     walk = []
   const distance = (a, b) =>
@@ -250,6 +253,7 @@ async function repairBikeGaps(part, host, current) {
               ...(host === valDemo ? { 'X-Client-Id': 'Piment-cyclisme-prototype' } : {}),
             },
             body: JSON.stringify(body),
+            signal,
             timeoutMs: limits.repairMs,
             credentials: 'omit',
             redirect: 'error',
@@ -317,7 +321,7 @@ async function repairBikeGaps(part, host, current) {
 }
 
 // Map matching runs locally. Only vector-tile addresses leave the browser.
-async function streetGraph(groups, template, X, Z, cx, cy, s, unit, geometryOnly = false) {
+async function streetGraph(groups, template, X, Z, cx, cy, s, unit, geometryOnly = false, signal) {
   const logIncident = incidentReporter()
   if (!template) return null
   const nodes = new Map(),
@@ -379,11 +383,12 @@ async function streetGraph(groups, template, X, Z, cx, cy, s, unit, geometryOnly
     missing = needed.size - list.length
   await Promise.all(
     Array.from({ length: limits.tileWorkers }, async () => {
-      while (list.length) {
+      while (list.length && !signal?.aborted) {
         let [i, j] = list.pop().split(',').map(Number)
         try {
           let tile = await requestData(
             template.replace('{z}', zoom).replace('{x}', i).replace('{y}', j),
+            signal,
           ).then(r => r.arrayBuffer())
           let layer = new TileReader(new BinaryReader(new Uint8Array(tile))).layers.transportation
           if (!layer) continue
@@ -753,7 +758,7 @@ async function streetGraph(groups, template, X, Z, cx, cy, s, unit, geometryOnly
   return { roads, gaps, repairs, ratio: accepted / (total || 1), missing, unit, edgeCount: segments.size }
 }
 
-async function completeMappedRoads(mapped, matched, groups, template, X, Z, cx, cy, s) {
+async function completeMappedRoads(mapped, matched, groups, template, X, Z, cx, cy, s, signal) {
   const logIncident = incidentReporter()
   if (!mapped?.remaining || !matched) return fillTileGaps(mapped)
   const ends = roadEnds(mapped)
@@ -793,6 +798,7 @@ async function completeMappedRoads(mapped, matched, groups, template, X, Z, cx, 
         s,
         mapped.unit,
         true,
+        signal,
       ).catch(error => {
         logIncident('OpenFreeMap', error)
         return null

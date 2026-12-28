@@ -8,6 +8,7 @@ import { parseGPX } from '../world/gpx.js'
 import { automaticBike } from '../world/routing.js'
 
 state.importNumber = 0
+let activeImport
 $('map').ondragover = event => {
   if (event.dataTransfer.types.includes('Files')) event.preventDefault()
 }
@@ -31,6 +32,10 @@ function showImportError(message) {
 }
 const paintFrame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
 async function importWithRelief(source, selectedAt) {
+  activeImport?.abort()
+  const controller = new AbortController()
+  activeImport = controller
+  const { signal } = controller
   clearIncidents()
   const logIncident = incidentReporter()
   const importId = ++state.importNumber,
@@ -58,8 +63,10 @@ async function importWithRelief(source, selectedAt) {
       parsed.groups,
       () => importId === state.importNumber,
       message => {
+        if (signal.aborted) return
         $('loadStep').textContent = message
       },
+      signal,
     )
       .catch(error => {
         logIncident('Valhalla', error)
@@ -72,7 +79,7 @@ async function importWithRelief(source, selectedAt) {
     const landDone = timing.begin('Construction du paysage avec attentes')
     try {
       terrain = await buildLand(
-        xml,
+        parsed,
         false,
         matched,
         false,
@@ -81,6 +88,7 @@ async function importWithRelief(source, selectedAt) {
             $('loadStep').textContent = 'Tuiles de la carte · ' + done + '/' + total
         },
         timing,
+        signal,
       )
     } catch (error) {
       if (error.source !== 'Mapzen') logIncident('Terrain en ligne', error)
@@ -90,7 +98,7 @@ async function importWithRelief(source, selectedAt) {
     if (useFallback) {
       $('loadStep').textContent = 'Préparation de la carte locale'
       try {
-        terrain = await buildLand(xml, true, null, false, undefined, timing)
+        terrain = await buildLand(parsed, true, null, false, undefined, timing, signal)
       } catch (error) {
         logIncident('Terrain local', error)
       }
@@ -100,7 +108,7 @@ async function importWithRelief(source, selectedAt) {
     $('loadStep').textContent = 'Création de la scène 3D'
     await paintFrame()
     if (importId !== state.importNumber) return
-    loadRide(xml, terrain, true, timing)
+    loadRide(parsed, terrain, true, timing)
     timing.mark('Scène complète soumise')
     await paintFrame()
     status = useFallback ? 'Secours' : 'Terminé'
@@ -108,6 +116,8 @@ async function importWithRelief(source, selectedAt) {
     status = 'Erreur'
     if (importId === state.importNumber) showImportError(err.message)
   } finally {
+    controller.abort()
+    if (activeImport === controller) activeImport = null
     if (importId === state.importNumber) {
       loading.hidden = true
       for (let el of document.querySelectorAll('header,aside,nav,section,#map')) el.inert = false

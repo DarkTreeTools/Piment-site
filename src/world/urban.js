@@ -915,21 +915,4 @@ function townGrid(nx, nz) {
   }
 }
 
-function townInfo(hd) {
-  const t = hd.userData.towns,
-    a = t?.stats
-  if (!a) return ''
-  return (
-    '<details><summary>Paysages urbains · ' +
-    hd.userData.quartier.plots +
-    ' miniatures · ' +
-    hd.userData.quartier.courts.length +
-    ' terrains de sport</summary>' +
-    a.pins +
-    ' repères positionnés avec OpenStreetMap. ' +
-    a.districts +
-    ' secteurs avec données de bâti. Les autres emplacements et les styles sont illustratifs. Densité locale estimée selon le bâti, les rues et la population disponible.<br><a href="Collection.html" target="_blank" rel="noopener">Collection 3D</a></details>'
-  )
-}
-
-export { townGrid, townInfo }
+export { townGrid }

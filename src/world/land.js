@@ -1,7 +1,6 @@
 // Projette le GPX, charge les tuiles et construit la scène de terrain.
 import { fitWater, filterVisibleDecks, bridgeShorelines } from './banks.js'
 import { incidentReporter } from '../diagnostics.js'
-import { parseGPX } from './gpx.js'
 import { circumferenceM, unitsPerMetre } from '../geo.js'
 import { services, vegetation as PIMENT_PROPS } from '../config.js'
 import { createCanvas } from '../engine/context.js'
@@ -11,7 +10,7 @@ import { northAtlas, biomeAtlas, cyclingProfile } from './atlases.js'
 import { requestData } from '../services.js'
 import { valNetwork, streetGraph, completeMappedRoads } from './routing.js'
 import { sceneryMap, quarryAtlas } from './scenery.js'
-import { townGrid, townInfo } from './urban.js'
+import { townGrid } from './urban.js'
 import { TileReader, BinaryReader } from '../../lib/vector-tile.js'
 import { naturalType, naturalMaterial, miniBatch } from './vegetation.js'
 import { computeFrame, loadTerrainTiles } from './terrain-tiles.js'
@@ -24,20 +23,21 @@ import { roadEnvelope } from './bends.js'
 import { replaceShader } from '../shaders.js'
 
 async function buildLand(
-  xml,
+  parsed,
   local = false,
   matched = null,
 
   lookupBridges = false,
   progress = () => {},
   timing,
+  signal,
 ) {
   const logIncident = incidentReporter()
-  let { groups, valid } = parseGPX(xml),
+  let { groups, valid } = parsed,
     points = groups.flat(),
     origin = points[0]
-  const { projectX, projectZ, cx, cy, mapScale, mapWidth, mapDepth, zoom, tilesPerAxis, unit, x0, y0 } =
-    computeFrame(points)
+  const frame = computeFrame(points)
+  const { projectX, projectZ, cx, cy, mapScale, mapWidth, mapDepth, zoom, tilesPerAxis, unit, x0, y0 } = frame
   let canvas = createCanvas()
   canvas.width = canvas.height = 960
   let ctx = canvas.getContext('2d', { willReadFrequently: true }),
@@ -50,7 +50,7 @@ async function buildLand(
       cos(Math.atan(Math.sinh(tau * (0.5 - cy))))) /
     mapScale
   const fieldsDone = timing.begin('Données agricoles')
-  const agJob = fieldAtlas(cx, cy, mapScale, mapWidth, mapDepth, local)
+  const agJob = fieldAtlas(cx, cy, mapScale, mapWidth, mapDepth, local, signal)
     .catch(error => {
       logIncident('Agriculture', error)
       return { fields: [], sources: [], crop: [] }
@@ -59,7 +59,7 @@ async function buildLand(
   const northDone = timing.begin('Occupation du sol et hydrographie')
   let lookup = local
     ? null
-    : northAtlas(cx, cy, mapScale, mapWidth, mapDepth, minWidth)
+    : northAtlas(cx, cy, mapScale, mapWidth, mapDepth, minWidth, signal)
         .catch(e => {
           logIncident('Atlas nord-américain', e)
           return null
@@ -71,7 +71,7 @@ async function buildLand(
   const sourceDone = timing.begin('Accès au catalogue cartographique')
   let template = local
     ? null
-    : await requestData(services.osm.url + 'planet')
+    : await requestData(services.osm.url + 'planet', signal)
         .then(r => r.json())
         .then(j => j.tiles[0])
         .catch(error => {
@@ -104,6 +104,8 @@ async function buildLand(
         cy,
         mapScale,
         unitsPerMetre(mapScale, origin.lat),
+        false,
+        signal,
       ).catch(e => {
         logIncident('OpenFreeMap', e)
         return null
@@ -288,7 +290,9 @@ async function buildLand(
     paint,
     progress,
     logIncident,
+    signal,
   })
+  signal.throwIfAborted()
   tilesDone()
   let north = await lookup
   let pixels = ctx.getImageData(0, 0, 960, 960).data
@@ -440,7 +444,7 @@ async function buildLand(
     return [n % nx ? n - 1 : -1, n % nx < nx - 1 ? n + 1 : -1, n - nx, n + nx]
   }
   ag.osm = dividers
-  ag.cuts = dividers.count(coverMap, labels)
+  dividers.count(coverMap, labels)
   // Resolve unclassified water across tile seams without crossing dry cells.
   const wetQueue = []
   for (let i = 0; i < waterTypes.length; i++) if (waterTypes[i] === 1 || waterTypes[i] === 2) wetQueue.push(i)
@@ -463,8 +467,6 @@ async function buildLand(
     walls = [],
     positions = [],
     colors = [],
-    stats = Array(11).fill(0),
-    flat = 0,
     trees = [],
     houses = []
   function vertex(i, j) {
@@ -490,9 +492,7 @@ async function buildLand(
         k = coverMap[cell],
         region = biomeMap[cell]
       a.region = region
-      stats[k]++
       let slope = Math.hypot(((b.y - a.y) * nx) / mapWidth, ((c.y - a.y) * nz) / mapDepth) / factor
-      if (k !== 1 && slope < 0.03) flat++
       let color = [
         slope > 0.42 ? 0xb4ae99 : 0x9dce68,
         0x48b9e4,
@@ -556,15 +556,15 @@ async function buildLand(
   baseDone()
   const roadsDone = timing.begin('Attente réseau routier et raccords')
   const mapped = await roadJob
-  await completeMappedRoads(mapped, matched, groups, template, projectX, projectZ, cx, cy, mapScale)
+  await completeMappedRoads(mapped, matched, groups, template, projectX, projectZ, cx, cy, mapScale, signal)
   roadsDone()
+  signal.throwIfAborted()
   const network = mapped?.roads.length ? mapped : null
   if (network) network.metresAt = y => min + y / (metre * factor)
   if (network) network.profile = dem => profile.bind(dem, metre, metre * factor, min, estimated)
   let terrainShade,
     hd = null,
-    buildMs = 0,
-    mappedCount = 0
+    buildMs = 0
   {
     const meshDone = timing.begin('Maillage détaillé avec routes et eau')
     const started = performance.now(),
@@ -743,7 +743,6 @@ async function buildLand(
         field[k] += t * (mapped[k] - field[k])
         level[k] = field[k] * zGrid[k]
         mapped[k] = t
-        mappedCount++
       }
     }
     shoreCanvas.width = 1
@@ -764,7 +763,9 @@ async function buildLand(
       waterId,
       waterTypes,
       urban,
+      signal,
     )
+    signal.throwIfAborted()
 
     banksDone()
     await identifyDecks(network, cx, cy, mapScale, lookupBridges)
@@ -1538,35 +1539,6 @@ async function buildLand(
   bakeContacts()
   contactsDone()
 
-  let notes = [
-    bundled ? 'Relief Mapzen intégré' : '',
-    mappedCount ? 'Rives OSM simplifiées' : '',
-    !north?.classes.size && !atlas.counts.size && !local && template ? 'OpenStreetMap' : '',
-    estimated ? '' : Math.round(min) + ' à ' + Math.round(max) + ' m',
-    !local && flat > nx * nz * 0.55 ? 'terrain surtout plat' : '',
-    ...[
-      '',
-      [
-        waterTypes.includes(1) ? 'lacs' : '',
-        waterTypes.includes(2) ? 'rivières' : '',
-        !waterTypes.includes(1) && !waterTypes.includes(2) ? 'eau' : '',
-      ]
-        .filter(Boolean)
-        .join(' · '),
-      'boisés',
-      'bâti',
-      'cultures',
-      'arbustes',
-      'prairies',
-      'sol nu',
-      'neige',
-      'milieux humides',
-      'mousses',
-    ].filter((v, i) => v && stats[i] > 2),
-    local ? '' : !template ? 'OSM indisponible' : missing ? 'couverture partielle' : '',
-  ]
-    .filter(Boolean)
-    .join(' · ')
   function treeAt(x, z) {
     let i = Math.floor((x / mapWidth + 0.5) * nx),
       j = Math.floor((z / mapDepth + 0.5) * nz)
@@ -1602,28 +1574,11 @@ async function buildLand(
     classAt,
     local: estimated,
     bundled,
-    bio:
-      townInfo(hd) +
-      (ag.fields.length || ag.sources.length || ag.cuts
-        ? '<details><summary>Champs · ' +
-          [
-            ag.fields.length ? ag.fields.length + ' parcelles FADQ 2025' : '',
-            ...ag.sources,
-            ag.cuts ? 'Limites OSM' : '',
-          ]
-            .filter(Boolean)
-            .join(' · ') +
-          '</summary>Orientation estimée. Cultures stylisées si inconnues. <a href="https://www.donneesquebec.ca/recherche/dataset/1995c916-81e5-4eed-9142-c3763423dfc8">BDPPAD © Gouvernement du Québec, La Financière agricole du Québec</a>, contours simplifiés, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Inventaire annuel des cultures © Agriculture et Agroalimentaire Canada, Licence du gouvernement ouvert – Canada. USDA NASS Cropland Data Layer.</details>'
-        : '') +
-      (north?.summary() || '') +
-      (north?.classes.size ? '' : atlas.summary()),
     available: atlas.counts.size,
     origin,
     valid,
     place,
-    notes,
-    X: projectX,
-    Z: projectZ,
+    frame,
     height,
     scene,
     factor,

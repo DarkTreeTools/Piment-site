@@ -6,17 +6,22 @@ import { requestData } from '../services.js'
 import { elevationImage } from './scenery.js'
 import { bundledElevation } from '../../data/relief-quebec-v1.js'
 function computeFrame(points) {
-  const projectX = p => mercatorX(p.lon),
-    projectZ = p => mercatorZ(p.lat)
+  const projected = new WeakMap()
+  const projectX = p => projected.get(p)?.x ?? mercatorX(p.lon),
+    projectZ = p => projected.get(p)?.z ?? mercatorZ(p.lat)
   let west = 1,
     east = 0,
     northEdge = 1,
     south = 0
-  for (let p of points) {
-    west = Math.min(west, projectX(p))
-    east = Math.max(east, projectX(p))
-    northEdge = Math.min(northEdge, projectZ(p))
-    south = Math.max(south, projectZ(p))
+  // La projection sert au cadrage puis au tracé. Garder les points GPX intacts.
+  for (const p of points) {
+    const x = projectX(p),
+      z = projectZ(p)
+    west = Math.min(west, x)
+    east = Math.max(east, x)
+    northEdge = Math.min(northEdge, z)
+    south = Math.max(south, z)
+    projected.set(p, { x, z })
   }
   if (northEdge < 0 || south > 1 || east - west > 0.5) throw Error('Zone hors couverture')
   let cx = (east + west) / 2,
@@ -29,7 +34,22 @@ function computeFrame(points) {
     unit = mapScale / tilesPerAxis,
     x0 = cx * tilesPerAxis - mapWidth / 2 / unit,
     y0 = cy * tilesPerAxis - mapDepth / 2 / unit
-  return { projectX, projectZ, cx, cy, mapScale, mapWidth, mapDepth, zoom, tilesPerAxis, unit, x0, y0 }
+  return {
+    projected,
+    bounds: { left: west, right: east, top: northEdge, bottom: south },
+    projectX,
+    projectZ,
+    cx,
+    cy,
+    mapScale,
+    mapWidth,
+    mapDepth,
+    zoom,
+    tilesPerAxis,
+    unit,
+    x0,
+    y0,
+  }
 }
 async function loadTerrainTiles({
   x0,
@@ -43,6 +63,7 @@ async function loadTerrainTiles({
   paint,
   progress,
   logIncident,
+  signal,
 }) {
   let missing = false
   const tiles = new Map()
@@ -59,7 +80,7 @@ async function loadTerrainTiles({
     for (let x = Math.floor(x0); x <= Math.floor(x0 + mapWidth / unit); x++)
       for (let y = Math.floor(y0); y <= Math.floor(y0 + mapDepth / unit); y++) {
         jobs.push(async () => {
-          let bitmap = await elevationImage(zoom + '/' + x + '/' + y).catch(error => {
+          let bitmap = await elevationImage(zoom + '/' + x + '/' + y, signal).catch(error => {
             logIncident('Mapzen', error)
             throw Object.assign(new Error('Mapzen', { cause: error }), { source: 'Mapzen' })
           })
@@ -77,6 +98,7 @@ async function loadTerrainTiles({
             try {
               tile.bytes = await requestData(
                 template.replace('{z}', zoom).replace('{x}', x).replace('{y}', y),
+                signal,
               ).then(r => r.arrayBuffer())
             } catch (error) {
               missing = true
@@ -90,6 +112,7 @@ async function loadTerrainTiles({
   await Promise.all(
     Array.from({ length: limits.terrainWorkers }, async () => {
       while (jobs.length) {
+        signal?.throwIfAborted()
         await jobs.shift()()
         progress(++completedTiles, totalTiles)
       }

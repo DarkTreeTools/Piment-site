@@ -347,6 +347,7 @@ async function bridgeShorelines(
   waterId,
   types,
   urban,
+  signal,
 ) {
   const logIncident = incidentReporter()
   if (!net) return
@@ -413,13 +414,14 @@ async function bridgeShorelines(
   let queue = [...needed.values()]
   await Promise.all(
     Array.from({ length: limits.tileWorkers }, async () => {
-      while (queue.length) {
+      while (queue.length && !signal?.aborted) {
         let tile = queue.pop(),
           { i, j } = tile
         try {
-          let data = await requestData(template.replace('{z}', 14).replace('{x}', i).replace('{y}', j)).then(
-            r => r.arrayBuffer(),
-          )
+          let data = await requestData(
+            template.replace('{z}', 14).replace('{x}', i).replace('{y}', j),
+            signal,
+          ).then(r => r.arrayBuffer())
           let layers = new TileReader(new BinaryReader(new Uint8Array(data))).layers
           let { water: layer, transportation: transport } = layers
           try {

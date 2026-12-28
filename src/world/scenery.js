@@ -598,13 +598,13 @@ function quarryAtlas(w, d) {
   return { tile, at, carve, finish }
 }
 
-async function elevationImage(key) {
+async function elevationImage(key, signal) {
   const encoded = bundledElevation[key]
   if (encoded) {
     const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0))
     return createImageBitmap(new Blob([bytes], { type: 'image/png' }), { colorSpaceConversion: 'none' })
   }
-  const response = await requestData(services.terrain.url + key + '.png')
+  const response = await requestData(services.terrain.url + key + '.png', signal)
   return createImageBitmap(await response.blob(), { colorSpaceConversion: 'none' })
 }
 

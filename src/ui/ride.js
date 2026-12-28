@@ -1,7 +1,7 @@
 import { buildRide } from '../world/ride.js'
 import { clearRide } from '../engine/scene.js'
 import { state } from '../state.js'
-import { marker, setRoadScale, initialPitch, mapPoint, draw } from './viewer.js'
+import { marker, setRoadScale, initialPitch, mapPoint } from './viewer.js'
 import { unitsPerMetre } from '../geo.js'
 import { report } from '../diagnostics.js'
 import { bindProfile } from './profile.js'
@@ -9,9 +9,9 @@ import { showRide } from './panel.js'
 import { tzlookup } from '../../lib/tz-lookup.js'
 import { rad, instant, civil, lightScene } from './sky.js'
 import { setupLand } from './terrain.js'
-function loadRide(xml, land = null, freshImport = false, timing) {
+function loadRide(parsed, land = null, freshImport = false, timing) {
   const rideDone = timing.begin('Tracé, profil et préparation de la scène')
-  const ride = buildRide(xml, land)
+  const ride = buildRide(parsed, land)
   const { rideGroup, modelTracks, w, d, valid, lo, vertical, scale, points } = ride
   state.modelTracks = modelTracks
   clearRide(marker)
@@ -57,11 +57,10 @@ function loadRide(xml, land = null, freshImport = false, timing) {
   }
   rideDone()
   const renderDone = timing.begin('Éclairage et premier rendu Three.js')
+  setupLand(land)
   lightScene()
   renderDone()
   timing.mark('Premier rendu soumis')
-  setupLand(land)
-  draw()
 }
 
 export { loadRide }

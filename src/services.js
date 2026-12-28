@@ -58,4 +58,19 @@ export async function request(
     throw error
   }
 }
-export const requestData = url => request(url, { cacheTile: true })
+// Partage limité au même import. Chaque lecteur reçoit son propre corps de réponse.
+const pendingByImport = new WeakMap()
+export async function requestData(url, signal) {
+  if (!signal) return request(url, { cacheTile: true })
+  signal.throwIfAborted()
+  let pending = pendingByImport.get(signal)
+  if (!pending) {
+    pending = new Map()
+    pendingByImport.set(signal, pending)
+  }
+  const existing = pending.get(url)
+  if (existing) return existing.then(response => response.clone())
+  const job = request(url, { cacheTile: true, signal }).finally(() => pending.delete(url))
+  pending.set(url, job)
+  return job
+}

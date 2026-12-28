@@ -444,7 +444,7 @@ function farmLandscape(scene, hd, w, d, nx, nz, cover, hints, clear, network, at
 }
 
 // One classified image per relevant country, parallel to relief. No per-field requests.
-async function fieldAtlas(cx, cy, s, w, d, local) {
+async function fieldAtlas(cx, cy, s, w, d, local, signal) {
   const logIncident = incidentReporter()
   const X = x => 360 * (cx + x / s - 0.5),
     Y = z => (180 / Math.PI) * Math.atan(Math.sinh(2 * Math.PI * (0.5 - cy - z / s)))
@@ -477,6 +477,7 @@ async function fieldAtlas(cx, cy, s, w, d, local) {
     let res = await request(root + '/exportImage?' + p, {
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
+      signal,
       timeoutMs: network.cropMs,
     })
     if (!res.ok) throw Error('HTTP ' + res.status)
@@ -548,7 +549,7 @@ async function fieldAtlas(cx, cy, s, w, d, local) {
   async function read() {
     const order = tiles.splice(0).reverse()
     const downloads = order.map(([, , key]) =>
-      request(regionalFile('fields', key, '.bin'))
+      request(regionalFile('fields', key, '.bin'), { signal })
         .then(r => {
           if (!r.ok) throw Error('HTTP ' + r.status)
           return r.arrayBuffer()

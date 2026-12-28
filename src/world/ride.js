@@ -1,29 +1,29 @@
 // Construit le parcours, sa géométrie et son profil sans modifier la scène active.
-import { parseGPX } from './gpx.js'
 import { world, vegetation as PIMENT_PROPS } from '../config.js'
 import { T, V, modelAssetScale } from '../engine/math.js'
 import { displayRoads, modelRoad } from './tracks.js'
 import { incidents } from '../diagnostics.js'
-export function buildRide(xml, land) {
-  const { groups, total, lo, hi, valid, name } = parseGPX(xml),
-    points = groups.flat()
-  if (land)
-    points.forEach(p => {
-      p.x = land.X(p)
-      p.z = land.Z(p)
-    })
-  let left = Infinity,
-    right = -Infinity,
-    top = Infinity,
-    bottom = -Infinity,
-    gain = 0
-  for (let p of points) {
-    left = Math.min(left, p.x)
-    right = Math.max(right, p.x)
-    top = Math.min(top, p.z)
-    bottom = Math.max(bottom, p.z)
+export function buildRide(parsed, land) {
+  const { total, lo, hi, valid, name } = parsed
+  const groups = parsed.groups.map(group =>
+    group.map(point => ({ ...point, ...land?.frame.projected.get(point) })),
+  )
+  const points = groups.flat()
+  let { left, right, top, bottom } = land?.frame.bounds ?? {
+    left: Infinity,
+    right: -Infinity,
+    top: Infinity,
+    bottom: -Infinity,
   }
-  let scale = world.span / Math.max(right - left, bottom - top),
+  if (!land)
+    for (const p of points) {
+      left = Math.min(left, p.x)
+      right = Math.max(right, p.x)
+      top = Math.min(top, p.z)
+      bottom = Math.max(bottom, p.z)
+    }
+  let gain = 0
+  let scale = land?.frame.mapScale ?? world.span / Math.max(right - left, bottom - top),
     vertical = valid ? Math.min(world.maxExaggeration * scale, world.maxHeight / Math.max(1, hi - lo)) : 0
   let routes = []
   let rideGroup = new T.Group(),
