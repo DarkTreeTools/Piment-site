@@ -128,7 +128,7 @@ function prepareMist(scene) {
  float sunFacing=max(0.,dot(worldRay,airSun));
  float daylight=smoothstep(.015,.34,airSun.y);
  float forwardGlow=pow(sunFacing,8.)*smoothstep(-.05,.12,airSun.y);
- float opticalDepth=distanceM/19000.*smoothstep(0.,3700.,distanceM);
+ float opticalDepth=distanceM/22800.*smoothstep(0.,4440.,distanceM);
  opticalDepth*=grazing*(.55+.5*lowAir+.16*forwardGlow);
  // Cooler shadows behind the first ridge, then a soft transition into the sky.
  vec3 transmission=exp(-opticalDepth*mix(vec3(1.),vec3(.82,1.,1.36),daylight));
