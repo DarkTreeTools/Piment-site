@@ -2,6 +2,8 @@
 import { T } from './math.js'
 export const sun = new T.DirectionalLight(0xfff7dd, 2)
 sun.position.set(-6, 10, 4)
+// Temporary visual comparison, shared by dynamic and terrain occlusion.
+export const aoEnabled = { value: true }
 export const waveTime = { value: 0 },
   mapLights = []
 export let reliefRatio = 1,

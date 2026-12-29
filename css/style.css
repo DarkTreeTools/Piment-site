@@ -263,16 +263,26 @@ nav summary {
 #reliefChoices b {
   margin-right: auto;
 }
+#aoToggle {
+  margin: 3px 9px;
+  width: calc(100% - 18px);
+}
+#aoToggle[hidden] {
+  display: none;
+}
+#aoToggle,
 #reliefChoices button {
   background: #edf3ee;
   border-radius: 9px;
   padding: 6px 12px;
   font-size: 14px;
 }
+#aoToggle[aria-pressed='true'],
 #reliefChoices button[aria-pressed='true'] {
   background: #165b50;
   color: white;
 }
+#aoToggle:hover,
 #reliefChoices button:hover {
   box-shadow: inset 0 0 0 2px #498878;
 }

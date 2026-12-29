@@ -1,3 +1,4 @@
+import { aoEnabled } from '../engine/context.js'
 import { T } from '../engine/math.js'
 import { replaceShader } from '../shaders.js'
 
@@ -81,6 +82,7 @@ export function applyContacts(ground, water, data, width, depth) {
     material.customProgramCacheKey = () => key + (waterOnly ? '-deckAO' : '-groundAO')
     material.onBeforeCompile = function (shader, renderer) {
       compile.call(this, shader, renderer)
+      shader.uniforms.aoEnabled = aoEnabled
       shader.uniforms.contactMap = { value: texture }
       shader.uniforms.contactSpan = { value: new T.Vector2(width, depth) }
       shader.vertexShader =
@@ -91,14 +93,14 @@ export function applyContacts(ground, water, data, width, depth) {
           '#include <begin_vertex>\ncontactPosition=position.xz;',
         )
       shader.fragmentShader =
-        'varying vec2 contactPosition;uniform sampler2D contactMap;uniform vec2 contactSpan;\n' +
+        'varying vec2 contactPosition;uniform bool aoEnabled; uniform sampler2D contactMap;uniform vec2 contactSpan;\n' +
         replaceShader(
           shader.fragmentShader,
           '#include <lights_fragment_end>',
           `#include <lights_fragment_end>
  vec2 contacts=texture2D(contactMap,contactPosition/contactSpan+.5).rg;
  float occlusionWeight=${waterOnly ? 'contacts.g' : 'max(contacts.r,contacts.g)'};
- reflectedLight.indirectDiffuse*=1.-vec3(.68,.62,.5)*occlusionWeight;`,
+ if(aoEnabled) reflectedLight.indirectDiffuse*=1.-vec3(.68,.62,.5)*occlusionWeight;`,
         )
     }
   }

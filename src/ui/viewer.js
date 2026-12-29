@@ -8,7 +8,15 @@ import { installMapShadows, alignMapShadows } from '../engine/shadows.js'
 import { protectCamera } from '../engine/camera.js'
 import { atmosphere } from '../engine/atmosphere.js'
 
-import { sun, waveTime, mapLights, reliefRatio, configureCanvas, setReliefRatio } from '../engine/context.js'
+import {
+  aoEnabled,
+  sun,
+  waveTime,
+  mapLights,
+  reliefRatio,
+  configureCanvas,
+  setReliefRatio,
+} from '../engine/context.js'
 import { createCanvas } from './canvas.js'
 configureCanvas(createCanvas)
 const $ = id => document.getElementById(id)
@@ -88,6 +96,13 @@ function setRelief(value) {
   for (let b of $('reliefChoices').querySelectorAll('button'))
     b.setAttribute('aria-pressed', String(+b.dataset.height === value))
   state.R.shadowMap.needsUpdate = true
+}
+const aoToggle = $('aoToggle')
+aoToggle.onclick = () => {
+  aoEnabled.value = !aoEnabled.value
+  aoToggle.setAttribute('aria-pressed', String(aoEnabled.value))
+  aoToggle.textContent = aoEnabled.value ? 'AO ON' : 'AO OFF'
+  draw()
 }
 $('reliefChoices').onclick = e => {
   if (e.target.dataset.height) {
@@ -269,6 +284,7 @@ function draw() {
   state.C.aspect = w / h
   state.C.fov = 10 + 14 * (1 - Math.pow(Math.max(state.zoom, 1), -0.57))
 
+  aoToggle.hidden = !state.detailSpec?.land
   $('reliefChoices').hidden = !state.detailSpec?.land
   let distance = f / (2 * state.C.aspect * Math.tan((state.C.fov * PI) / 360))
   state.C.far = distance + 75

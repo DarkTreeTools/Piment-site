@@ -1,3 +1,4 @@
+import { aoEnabled } from './context.js'
 import { T } from './math.js'
 import { replaceShader } from '../shaders.js'
 
@@ -106,7 +107,7 @@ let previousLand, previousScale
 // The visibility field is independent of time of day and animated water.
 export function updateHorizons(renderer, scene, camera, land) {
   strength.value = 0
-  if (!land) return
+  if (!land || !aoEnabled.value) return
   renderer.getDrawingBufferSize(resolution)
   const scale = Math.min(1, 1800 / Math.max(resolution.x, resolution.y))
   const w = Math.max(1, Math.round(resolution.x * scale)),
