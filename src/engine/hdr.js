@@ -23,5 +23,5 @@ export function createRenderer() {
 export function solarExposure(altitude) {
   const daylight = T.MathUtils.smoothstep(altitude, -7, 5)
   const highSun = T.MathUtils.smoothstep(altitude, 5, 45)
-  return 1 + 0.55 * daylight - 0.25 * highSun
+  return 1 + 0.62 * daylight - 0.52 * highSun
 }

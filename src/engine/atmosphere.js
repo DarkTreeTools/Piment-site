@@ -107,7 +107,9 @@ function prepareMist(scene) {
  float pathM=length(rayM)*(1.0-exp(-h))/h;
  float daylight=smoothstep(-.095,.16,airSun.y);
  float extinction=1.-.48*daylight*(1.-smoothstep(1500.,18000.,pathM));
- float transmission=exp(-2.99573227*pathM*extinction/40000.0);
+ // En vue plongeante, la distance caméra ne doit pas voiler toute la maquette.
+ float overhead=smoothstep(.08,.55,-dot(normalize(airRay),viewMatrix[1].xyz));
+ float transmission=exp(-2.99573227*pathM*extinction*mix(.68,.16,overhead)/40000.0);
  float middle=smoothstep(350.,2200.,pathM)*(1.-smoothstep(8500.,16500.,pathM));
  float ridge=smoothstep(8500.,23000.,pathM);
  transmission+=(1.-transmission)*${airWeight}*(.15*middle+.085*ridge);
@@ -118,6 +120,17 @@ function prepareMist(scene) {
  vec3 airTint=bankSky*mix(vec3(.81),vec3(.902,.9315,.955),daylight);
  float blueHaze=smoothstep(.04,.36,airSun.y)*${airWeight};
  airTint=mix(airTint,bankSky*vec3(.70,.845,.985),blueHaze);
+ float golden=smoothstep(-.12,-.015,airSun.y)*(1.-smoothstep(.02,.42,airSun.y));
+ vec3 dawnTint=mix(vec3(1.,.28,.09),vec3(.98,.45,.48),smoothstep(-.35,.35,airSun.x));
+ // Lumière diffuse de l'horizon sur les surfaces qui regardent le ciel.
+ float sunsetSide=smoothstep(-.45,.45,dot(worldRay.xz,airSun.xz));
+ float dusk=golden*smoothstep(-.08,.025,airSun.y);
+ #ifdef STANDARD
+ float skyWeight=max(0.,dot(normal,viewMatrix[1].xyz));
+
+ gl_FragColor.rgb+=diffuseColor.rgb*dawnTint*skyWeight*dusk*(.21+.43*sunsetSide);
+ #endif
+ airTint=mix(airTint,dawnTint,golden*(.32+.55*max(0.,dot(worldRay,airSun))));
  gl_FragColor.rgb=mix(airTint,gl_FragColor.rgb,transmission);
  #endif
  #include <colorspace_fragment>

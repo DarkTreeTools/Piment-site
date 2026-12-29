@@ -41,7 +41,8 @@ function sunAngles(d, p) {
 function createDome() {
   const uniforms = {
     solarDir: (state.S.userData.airSun ??= { value: new V(0, 1, 0) }),
-    charcoal: { value: new T.Color() },
+    horizon: { value: new T.Color() },
+    zenith: { value: new T.Color() },
   }
   const material = new T.ShaderMaterial({
     uniforms,
@@ -56,7 +57,7 @@ function createDome() {
  }`,
     fragmentShader: `
  ${clearAirGLSL()}
- uniform vec3 solarDir,charcoal;
+ uniform vec3 solarDir,horizon,zenith;
  varying vec3 skyDir;
  void main(){
  vec3 d=normalize(skyDir);
@@ -71,8 +72,13 @@ function createDome() {
  float disc=1.-smoothstep(.00465-aa,.00465+aa,chord);
 
  sky+=above*(light*halo+disc*vec3(1.6,1.15,.63));
- vec3 base=charcoal*(.55+.45*day)*(.78+.22*(1.+min(0.,d.y)));
- gl_FragColor=vec4(mix(base,sky,smoothstep(-.89,.025,d.y)),1.);
+ // Prolonger le dégradé du ciel sous la maquette en vue plongeante.
+ float warmth=smoothstep(-.11,-.015,s)*(1.-smoothstep(.03,.53,s));
+ float facing=dot(d.xz,solarDir.xz);
+ float ramp=smoothstep(-1.01,-.48,d.y+.36*facing*warmth);
+ vec3 base=mix(zenith*.56,horizon*1.28,ramp);
+ sky=mix(sky,horizon*1.2,(1.-smoothstep(.0,.28,d.y))*.67*warmth);
+ gl_FragColor=vec4(mix(base,sky,smoothstep(-.42,.03,d.y)),1.);
  #include <colorspace_fragment>
  }`,
   })
