@@ -2,6 +2,7 @@ import { state } from '../state.js'
 import { pickSurface } from '../engine/surface-bvh.js'
 import { updateSectors } from '../engine/sectors.js'
 import { contour } from '../world/contour.js'
+import { updateBank } from '../engine/bank.js'
 import { T, V, PI, cos, sin, tau } from '../engine/math.js'
 import { updateHorizons } from '../engine/gtao.js'
 import { createRenderer } from '../engine/hdr.js'
@@ -107,7 +108,7 @@ let guideCache
 guides.ontoggle = guides.oninput = () => draw()
 function drawGuides(land, project) {
   const margin = +$('clearRadius').value
-  const width = +$('fadeWidth').value
+  const width = Math.min(60 - margin, +$('fadeWidth').value)
   const key = margin + '/' + width
   if (guideCache?.land !== land || guideCache.key !== key) {
     $('clearValue').textContent = margin + ' %'
@@ -351,6 +352,9 @@ function draw() {
 
   aoToggle.hidden = !state.detailSpec?.land
   guides.hidden = aoToggle.hidden
+  const margin = +$('clearRadius').value
+  $('fadeWidth').max = Math.min(20, 60 - margin)
+  updateBank(state.detailSpec?.land, margin, +$('fadeWidth').value)
   $('reliefChoices').hidden = !state.detailSpec?.land
   let distance = f / (2 * state.C.aspect * Math.tan((state.C.fov * PI) / 360))
   state.C.far = distance + 75

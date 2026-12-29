@@ -1,4 +1,6 @@
 import { applyHorizons } from './gtao.js'
+import { bankGLSL, bankRange, bankField } from './bank.js'
+import { world } from '../config.js'
 import { replaceShader } from '../shaders.js'
 import { state } from '../state.js'
 import { V, T } from './math.js'
@@ -99,6 +101,7 @@ function prepareMist(scene) {
             )
           }
           shader.uniforms.airScale = opacity
+          Object.assign(shader.uniforms, { bankRange, bankField })
           shader.uniforms.altitudeScale = state.S.userData.altitudeScale ??= { value: 1 }
           shader.uniforms.clearDepth = state.S.userData.clearDepth ??= { value: 0 }
           shader.uniforms.airSun = state.S.userData.airSun ??= { value: new V(0, 1, 0) }
@@ -111,6 +114,8 @@ function prepareMist(scene) {
             )
           shader.fragmentShader =
             clearAirGLSL() +
+            bankGLSL +
+            'uniform sampler2D bankField;\n' +
             'uniform vec3 airSun; varying vec3 airRay; uniform float airScale, clearDepth, altitudeScale;\n' +
             replaceShader(
               replaceShader(shader.fragmentShader, '#include <fog_fragment>', ''),
@@ -151,6 +156,19 @@ function prepareMist(scene) {
  vec3 hazed=mix(airTint,gl_FragColor.rgb,transmission);
  float lostLight=dot(gl_FragColor.rgb-hazed,vec3(.2126,.7152,.0722));
  gl_FragColor.rgb=hazed+vec3(max(0.,lostLight));
+ if(bankRange.y>0.){
+   vec2 bankUV=(cameraPosition+airRay*mat3(viewMatrix)).xz/${(world.span * 2.4).toFixed(4)}+.5;
+   vec3 field=texture2D(bankField,bankUV).rgb;
+   float radius=dot(field.rg,vec2(256.,1.)/257.);
+   float t=clamp((radius-bankRange.x)/bankRange.y,0.,1.);
+   float billow=field.b*2.-1.;
+   float valley=.11-.23*smoothstep(15.,420.,elevation);
+   float edge=t+4.*t*(1.-t)*(.38*billow+valley);
+   float cover=mix(smoothstep(.02,.96,edge),1.,smoothstep(.83,.97,t));
+   vec3 cloud=bankColor(worldRay,airSun);
+   cloud*=1.+(.21+.28*billow)*(1.-smoothstep(.68,.97,t));
+   gl_FragColor.rgb=mix(gl_FragColor.rgb,cloud,cover);
+ }
  #endif
  #include <colorspace_fragment>
  `,
