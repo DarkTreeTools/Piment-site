@@ -1,6 +1,7 @@
 // Dilater le parcours dans le plan de la carte, puis suivre le bord extérieur du masque.
 export function contour(tracks, land, span, percent) {
-  const size = 800,
+  // Garder une bordure vide autour du trait, même au-delà de 50 % du grand axe.
+  const size = Math.max(800, 420 + 8 * percent),
     scale = 400 / span,
     center = size / 2
   const canvas = document.createElement('canvas')
