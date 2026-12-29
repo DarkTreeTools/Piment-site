@@ -1,3 +1,4 @@
+import { createGrading } from './grading.js'
 import { T } from './math.js'
 
 // Three r188 compose la scène en lumière linéaire, puis applique AgX et sRGB une seule fois.
@@ -16,6 +17,7 @@ export function createRenderer() {
   })
   renderer.outputColorSpace = T.SRGBColorSpace
   renderer.toneMapping = hdr ? T.AgXToneMapping : T.NoToneMapping
+  if (hdr) renderer.setEffects([createGrading()])
   return renderer
 }
 

@@ -1,3 +1,4 @@
+import { updateGrading } from '../engine/grading.js'
 import { daylight } from '../engine/daylight.js'
 import { solarExposure } from '../engine/hdr.js'
 import { V } from '../engine/math.js'
@@ -48,6 +49,7 @@ function lightScene() {
   prepareMist(state.S)
   let a = sunAngles(state.solarDate, state.solarOrigin),
     light = daylight(a)
+  updateGrading(a)
   state.R.toneMappingExposure = solarExposure(a.alt)
   sun.position.set(a.east, a.up, -a.north).multiplyScalar(35)
   domeUniforms.solarDir.value.copy(sun.position).normalize()
