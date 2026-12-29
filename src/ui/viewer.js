@@ -1,4 +1,5 @@
 import { state } from '../state.js'
+import { contour } from './contour.js'
 import { T, V, PI, cos, sin, tau } from '../engine/math.js'
 import { updateHorizons } from '../engine/gtao.js'
 import { createRenderer } from '../engine/hdr.js'
@@ -98,6 +99,51 @@ function setRelief(value) {
   state.R.shadowMap.needsUpdate = true
 }
 const aoToggle = $('aoToggle')
+const guides = $('fadeGuides')
+let guideCache
+guides.ontoggle = guides.oninput = () => draw()
+function drawGuides(land, project) {
+  const margin = +$('clearRadius').value
+  const width = +$('fadeWidth').value
+  const key = margin + '/' + width
+  if (guideCache?.land !== land || guideCache.key !== key) {
+    $('clearValue').textContent = margin + ' %'
+    $('fadeValue').textContent = width + ' %'
+    $('fadeTotal').textContent = 'Limite bleue à ' + (margin + width) + ' % du grand axe du parcours'
+    const lines = [margin, margin + width].map(percent =>
+      contour(state.modelTracks, land, world.span, percent),
+    )
+    guideCache = { land, key, lines }
+  }
+  pen.save()
+  guideCache.lines.forEach((loops, i) => {
+    for (const loop of loops) {
+      let dashed
+      pen.beginPath()
+      const stroke = () => {
+        pen.lineWidth = 4
+        pen.strokeStyle = '#ffffffbc'
+        pen.stroke()
+        pen.lineWidth = 2
+        pen.strokeStyle = i ? '#005bff' : '#ed0020'
+        pen.stroke()
+      }
+      for (let j = 1; j < loop.length; j++) {
+        const outside = loop[j].outside || loop[j - 1].outside
+        if (outside !== dashed) {
+          if (j > 1) stroke()
+          dashed = outside
+          pen.setLineDash(dashed ? [6, 6] : [])
+          pen.beginPath()
+          pen.moveTo(...project(loop[j - 1]))
+        }
+        pen.lineTo(...project(loop[j]))
+      }
+      stroke()
+    }
+  })
+  pen.restore()
+}
 aoToggle.onclick = () => {
   aoEnabled.value = !aoEnabled.value
   aoToggle.setAttribute('aria-pressed', String(aoEnabled.value))
@@ -111,6 +157,7 @@ $('reliefChoices').onclick = e => {
   }
 }
 function setRoadScale(unit, land, valid, lo, vertical) {
+  guideCache = null
   if (state.detailSpec?.land !== land) state.detailSpec?.land?.ink?.dispose()
   state.detailSpec = { unit, land, valid, lo, vertical }
   setReliefRatio(1)
@@ -285,6 +332,7 @@ function draw() {
   state.C.fov = 10 + 14 * (1 - Math.pow(Math.max(state.zoom, 1), -0.57))
 
   aoToggle.hidden = !state.detailSpec?.land
+  guides.hidden = aoToggle.hidden
   $('reliefChoices').hidden = !state.detailSpec?.land
   let distance = f / (2 * state.C.aspect * Math.tan((state.C.fov * PI) / 360))
   state.C.far = distance + 75
@@ -342,6 +390,7 @@ function draw() {
     if (arr.length > 1) screenPaths.push(arr)
   }
   updateRoad(w, h, f, screenPaths)
+  if (guides.open && !guides.hidden) drawGuides(state.detailSpec.land, project)
   updateHorizons(state.R, state.S, state.C, state.detailSpec?.land)
   state.R.render(state.S, state.C)
   let [mx, my] = project(mapPoint(state.activePoint || state.pts[0]))

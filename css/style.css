@@ -491,3 +491,12 @@ body.immersive #expand:is(:hover, :focus-visible, .showExit) {
 body.immersive #exportMap {
   display: none;
 }
+#fadeGuides input {
+  display: block;
+  width: 100%;
+  accent-color: currentColor;
+  color: inherit;
+}
+#fadeGuides output {
+  font-weight: 700;
+}
