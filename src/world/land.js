@@ -20,6 +20,7 @@ import { naturalProfiles, propNoise } from './town.js'
 import { riverInk, waterMaterial } from '../engine/water.js'
 import { groundMaterial } from '../engine/ground.js'
 import { indexSurface } from '../engine/surface-bvh.js'
+import { installSectors } from '../engine/sectors.js'
 import { identifyDecks } from './bridges.js'
 import { gradeRoads } from './roads.js'
 import { contactSize, terrainContacts, deckContacts, applyContacts } from './occlusion.js'
@@ -1496,6 +1497,9 @@ async function buildLand(
   const contactsDone = timing.begin('Ombres de contact')
   bakeContacts()
   contactsDone()
+  const sectorsDone = timing.begin('Découpage spatial du terrain et de l’eau')
+  const sectors = installSectors(scene, water ? [hd, water] : [hd])
+  sectorsDone()
 
   function treeAt(x, z) {
     let i = Math.floor((x / mapWidth + 0.5) * nx),
@@ -1523,6 +1527,7 @@ async function buildLand(
     minWidth,
     hd,
     ground: hd,
+    sectors,
     buildMs,
     north,
     treeAt,

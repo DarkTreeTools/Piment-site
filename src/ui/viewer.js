@@ -1,5 +1,6 @@
 import { state } from '../state.js'
 import { pickSurface } from '../engine/surface-bvh.js'
+import { updateSectors } from '../engine/sectors.js'
 import { contour } from '../world/contour.js'
 import { T, V, PI, cos, sin, tau } from '../engine/math.js'
 import { updateHorizons } from '../engine/gtao.js'
@@ -80,6 +81,7 @@ state.detailSpec = null
 state.reliefChoice = 4
 
 function setRelief(value) {
+  pendingZoom = null
   if (![1, 2, 4].includes(value)) value = 4
   state.reliefChoice = value
   const land = state.detailSpec?.land
@@ -235,12 +237,11 @@ function resetView() {
 
 function queueDraw() {
   if (!frame)
-    frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(time => {
       frame = 0
       if (pendingZoom) {
-        const { factor, x, y } = pendingZoom
-        pendingZoom = null
-        return magnify(factor, x, y)
+        advanceZoom(time)
+        if (pendingZoom) queueDraw()
       }
       draw()
     })
@@ -326,6 +327,9 @@ exportButton.onclick = () => {
     setTimeout(() => URL.revokeObjectURL(link.href), 30000)
   })
 }
+function fieldOfView(zoom) {
+  return 10 + 14 * (1 - Math.pow(Math.max(zoom, 1), -0.57))
+}
 function draw() {
   scheduleWater()
   setWaterTime()
@@ -343,7 +347,7 @@ function draw() {
   state.C.left = -f / 2
   state.C.right = f / 2
   state.C.aspect = w / h
-  state.C.fov = 10 + 14 * (1 - Math.pow(Math.max(state.zoom, 1), -0.57))
+  state.C.fov = fieldOfView(state.zoom)
 
   aoToggle.hidden = !state.detailSpec?.land
   guides.hidden = aoToggle.hidden
@@ -372,6 +376,7 @@ function draw() {
     return
   }
   state.C.updateMatrixWorld()
+  updateSectors(state.detailSpec?.land, state.C, state.R.shadowMap.needsUpdate)
   const proj = new T.Matrix4().multiplyMatrices(state.C.projectionMatrix, state.C.matrixWorldInverse),
     v = new V()
   function project(p) {
@@ -439,7 +444,7 @@ function shift(dx, dy) {
   delta.y /= reliefRatio
   state.target.add(delta)
 }
-function magnify(factor, x = 0, y = 0) {
+function zoomFocus(x, y) {
   let ray = new T.Raycaster(),
     surfaces = []
 
@@ -452,16 +457,50 @@ function magnify(factor, x = 0, y = 0) {
     focus = pickSurface(ray, surfaces)
     if (focus) focus.y /= reliefRatio
   }
-  let old = state.zoom
-  state.zoom = Math.max(
-    0.5,
-    Math.min(Math.max(2, roadBase() / (state.detailSpec.unit * 12)), state.zoom * factor),
-  )
-  if (focus) {
-    state.target.copy(focus)
-    shift((-x * old) / state.zoom, (-y * old) / state.zoom)
-  } else shift(x * (1 - old / state.zoom), y * (1 - old / state.zoom))
+  return focus
+}
+function limitZoom(value) {
+  return Math.max(0.5, Math.min(Math.max(2, roadBase() / (state.detailSpec.unit * 12)), value))
+}
+function magnify(factor) {
+  pendingZoom = null
+  const focus = zoomFocus(0, 0)
+  state.zoom = limitZoom(state.zoom * factor)
+  if (focus) state.target.copy(focus)
   draw()
+}
+function advanceZoom(time) {
+  const motion = pendingZoom
+  const old = state.zoom
+  const remaining = Math.log(motion.goal / old)
+  if (!remaining) {
+    pendingZoom = null
+    return
+  }
+  const dt = motion.time == null ? 16 : Math.max(1, time - motion.time)
+  motion.time = time
+  const tail = Math.exp(-dt / 60)
+  const done = reduceMotion.matches || Math.abs(remaining * tail) < 0.0003
+  const next = done ? motion.goal : old * Math.exp(remaining * (1 - tail))
+  const { x, y } = motion
+  if (motion.focus === undefined) motion.focus = zoomFocus(x, y) ?? null
+  const focus = motion.focus
+  if (focus) {
+    // Conserver la projection du point visé pendant le changement de focale.
+    const back = new V().setFromMatrixColumn(state.C.matrixWorld, 2)
+    const offset = state.target.clone().sub(focus)
+    offset.y *= reliefRatio
+    const depth = offset.dot(back)
+    const distance = zoom =>
+      roadBase() / (2 * zoom * state.C.aspect * Math.tan((fieldOfView(zoom) * PI) / 360))
+    const nextDepth = done ? 0 : depth * tail
+    const ratio = ((old / next) * (1 + nextDepth / distance(next))) / (1 + depth / distance(old))
+    offset.addScaledVector(back, -depth).multiplyScalar(ratio).addScaledVector(back, nextDepth)
+    offset.y /= reliefRatio
+    state.target.copy(focus).add(offset)
+  } else shift(x * (1 - old / next), y * (1 - old / next))
+  state.zoom = next
+  if (done) pendingZoom = null
 }
 function anchor(x, y, radius) {
   let best = radius * radius,
@@ -486,16 +525,25 @@ M.addEventListener(
   e => {
     e.preventDefault()
     let box = M.getBoundingClientRect()
-    const delta = Math.max(-320, Math.min(320, e.deltaY * (e.deltaMode ? 16 : 1)))
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.height : 1
+    const delta = Math.max(-320, Math.min(320, e.deltaY * unit))
+    if (!delta) return
     const x = e.clientX - box.left - box.width / 2,
       y = e.clientY - box.top - box.height / 2
-    pendingZoom = { factor: (pendingZoom?.factor ?? 1) * Math.exp(-delta * 0.0022), x, y }
+    if (!pendingZoom || (pendingZoom.goal - state.zoom) * delta > 0) {
+      pendingZoom = { goal: state.zoom, x, y }
+    }
+    if (pendingZoom.x !== x || pendingZoom.y !== y) {
+      Object.assign(pendingZoom, { x, y, focus: undefined })
+    }
+    pendingZoom.goal = limitZoom(pendingZoom.goal * Math.exp(-delta * 0.0022))
     queueDraw()
   },
   { passive: false },
 )
 M.onpointerdown = e => {
   if (e.button > 1 || drag) return
+  pendingZoom = null
   e.preventDefault()
   drag = { x: e.clientX, y: e.clientY, id: e.pointerId, pan: e.button === 1 || e.shiftKey }
   M.setPointerCapture(e.pointerId)
@@ -525,6 +573,7 @@ M.onpointerup =
     }
 M.onauxclick = e => e.preventDefault()
 M.ondblclick = e => {
+  pendingZoom = null
   let b = M.getBoundingClientRect(),
     p = anchor(e.clientX - b.left, e.clientY - b.top, 28)
   if (p) {
@@ -546,6 +595,7 @@ function showExit() {
   exitTimer = setTimeout(() => expandBtn.classList.remove('showExit'), 1550)
 }
 function immersive(on) {
+  pendingZoom = null
   document.body.classList.toggle('immersive', on)
   expandBtn.title = on ? 'Quitter le plein écran (Échap)' : 'Plein écran'
   expandBtn.setAttribute('aria-label', expandBtn.title)
@@ -595,13 +645,17 @@ for (let type of ['pointerdown', 'pointermove', 'pointerup', 'dblclick', 'wheel'
 document.addEventListener('visibilitychange', scheduleWater)
 reduceMotion.addEventListener('change', scheduleWater)
 reduceMotion.addEventListener('change', queueDraw)
-window.onresize = draw
+window.onresize = () => {
+  pendingZoom = null
+  draw()
+}
 setRoadScale(world.span / 24600, null, true, 0, 1 / 60)
 draw()
 
 // Profile handlers are installed by loadRide once a GPX is loaded.
 const svg = $('area').ownerSVGElement
 svg.onclick = e => {
+  pendingZoom = null
   svg.onpointermove?.(e)
   if (state.activePoint) {
     state.target.copy(mapPoint(state.activePoint))

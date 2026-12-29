@@ -1,0 +1,105 @@
+import { T } from './math.js'
+
+// Un triangle appartient à un seul secteur. Les sommets et les normales restent
+// partagés, y compris sur les coutures, les chaussées et les rives.
+export function splitSurface(source, step = 2) {
+  const geometry = source.geometry
+  const position = geometry.attributes.position
+  const index = geometry.index?.array
+  const count = index?.length ?? position.count
+  const groups = geometry.groups.length ? geometry.groups : [{ start: 0, count, materialIndex: 0 }]
+  const cells = new Map()
+  const vertex = new T.Vector3()
+  function cellKey(i) {
+    const k = index ? index[i] : i
+    return Math.floor(position.getX(k) / step) + Math.floor(position.getZ(k) / step) * 65536
+  }
+  // Deux parcours pour allouer une seule fois les index à leur taille définitive.
+  for (const group of groups) {
+    for (let i = group.start; i < group.start + group.count; i += 3) {
+      const key = cellKey(i)
+      let cell = cells.get(key)
+      if (!cell) {
+        cell = { bounds: new T.Box3(), size: 0, groups: new Map() }
+        cells.set(key, cell)
+      }
+      cell.size += 3
+      let range = cell.groups.get(group.materialIndex)
+      if (!range) {
+        range = { count: 0, offset: 0 }
+        cell.groups.set(group.materialIndex, range)
+      }
+      range.count += 3
+    }
+  }
+  const meshes = []
+  for (const cell of cells.values()) {
+    const part = new T.BufferGeometry()
+    for (const [name, attr] of Object.entries(geometry.attributes)) part.setAttribute(name, attr)
+    cell.indices = new Uint32Array(cell.size)
+    part.setIndex(new T.BufferAttribute(cell.indices, 1))
+    let start = 0
+    for (const [id, range] of cell.groups) {
+      range.offset = start
+      if (geometry.groups.length) part.addGroup(start, range.count, id)
+      start += range.count
+    }
+    part.boundingBox = cell.bounds
+    const mesh = new T.Mesh(part, source.material)
+    mesh.name = source.userData.water ? 'Eau · secteur' : 'Terrain · secteur'
+    mesh.userData.water = !!source.userData.water
+    mesh.renderOrder = source.renderOrder
+    meshes.push(mesh)
+  }
+  for (const group of groups) {
+    for (let i = group.start; i < group.start + group.count; i += 3) {
+      const cell = cells.get(cellKey(i)),
+        range = cell.groups.get(group.materialIndex)
+      for (let j = i; j < i + 3; j++) {
+        const k = index ? index[j] : j
+        cell.indices[range.offset++] = k
+        cell.bounds.expandByPoint(vertex.fromBufferAttribute(position, k))
+      }
+    }
+  }
+  for (const mesh of meshes) {
+    const g = mesh.geometry
+    g.boundingSphere = g.boundingBox.getBoundingSphere(new T.Sphere())
+  }
+  return meshes
+}
+
+export function installSectors(scene, surfaces) {
+  const picking = new T.Group()
+  picking.name = 'Pointage BVH'
+  picking.visible = false
+  scene.add(picking)
+  const sectors = []
+  for (const surface of surfaces) {
+    const parts = splitSurface(surface)
+    if (!parts.length) continue
+    // Le pointage et la protection de la caméra gardent la surface complète.
+    picking.add(surface)
+    surface.userData.pickOnly = true
+    for (const part of parts) {
+      scene.add(part)
+      sectors.push(part)
+    }
+  }
+  return sectors
+}
+
+const frustum = new T.Frustum(),
+  matrix = new T.Matrix4()
+export function updateSectors(land, camera, refreshShadows) {
+  if (!land?.sectors) return
+  land.scene.updateWorldMatrix(true, false)
+  matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+  // Tester les boîtes en coordonnées locales, même avec un relief amplifié.
+  frustum.setFromProjectionMatrix(matrix.multiply(land.scene.matrixWorld))
+  for (const part of land.sectors) {
+    // Lorsque les cascades sont recalculées, Three teste les objets contre
+    // chaque caméra d'ombre, y compris les crêtes situées derrière l'observateur.
+    part.visible = (refreshShadows && part.castShadow) || frustum.intersectsBox(part.geometry.boundingBox)
+  }
+}
