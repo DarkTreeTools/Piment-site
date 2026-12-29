@@ -1,3 +1,4 @@
+import { solarExposure } from '../engine/hdr.js'
 import { T, V } from '../engine/math.js'
 import { state } from '../state.js'
 import { createDome, sunAngles } from '../engine/sky.js'
@@ -46,6 +47,7 @@ function lightScene() {
   prepareMist(state.S)
   let a = sunAngles(state.solarDate, state.solarOrigin),
     day = Math.min(1, Math.max(0, (a.alt + 8) / 20))
+  state.R.toneMappingExposure = solarExposure(a.alt)
   sun.position.set(a.east, a.up, -a.north).multiplyScalar(35)
   domeUniforms.solarDir.value.copy(sun.position).normalize()
   const tint = domeUniforms.charcoal.value.setHex(0x30353c),
@@ -73,7 +75,7 @@ function lightScene() {
     .lerp(new T.Color(0xffd5ad), 0.32 * low)
     .getStyle()
   state.S.traverse(o => {
-    if (o.isMesh && o.name !== 'Ciel') {
+    if (o.isMesh && o.name !== 'Ciel' && !o.userData.routeOverlay) {
       o.castShadow = !o.userData.water
       o.receiveShadow = true
     }

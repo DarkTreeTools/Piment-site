@@ -1,5 +1,3 @@
-import { refineWater } from './local-water.js'
-import { adaptBank, bankSmoother, indexRing, refineBank, triangulate } from './shore-cdt.js'
 // Projette le GPX, charge les tuiles et construit la scène de terrain.
 import { prepareShoreGrid, smoothGrid } from './shore-grid.js'
 import { fitWater, filterVisibleDecks, prepareRoadTiles, bridgeShorelines } from './banks.js'
@@ -138,21 +136,6 @@ async function buildLand(
   roadJob.catch(() => {})
 
   // Keep polygon shorelines independent of biome pixels and estimated channel widths.
-  const mode = new URLSearchParams(location.search).get('rives')
-  const useCdt = mode !== 'classique'
-  const adaptive = useCdt && mode !== 'cdt'
-  const shorePoints = new Map()
-  const widthCells = 4 * Math.round(mapWidth * 10)
-  const depthCells = 4 * Math.round(mapDepth * 10)
-  function rememberPoint(p, extent, x, y) {
-    if (p.x <= 0 || p.y <= 0 || p.x >= extent || p.y >= extent) return
-    const u = (x - x0 + p.x / extent) * unit
-    const v = (y - y0 + p.y / extent) * unit
-    if (u < 0 || v < 0 || u >= mapWidth || v >= mapDepth) return
-    const key = Math.floor(u / mapWidth * widthCells) + (widthCells + 1) * Math.floor(v / mapDepth * depthCells)
-    if (!shorePoints.has(key)) shorePoints.set(key, [])
-    shorePoints.get(key).push({ x: u - mapWidth / 2, z: v - mapDepth / 2 })
-  }
   const shoreCanvas = createCanvas(),
     res = 2048
   shoreCanvas.width = shoreCanvas.height = res
@@ -200,12 +183,6 @@ async function buildLand(
           continue
         banks.beginPath()
         for (let ring of f.loadGeometry()) {
-          if (adaptive) {
-            indexRing(shorePoints, ring, f.extent, (x - x0) * unit, (y - y0) * unit,
-              unit, mapWidth, mapDepth, widthCells, depthCells)
-          } else if (useCdt) {
-            for (const p of ring) rememberPoint(p, f.extent, x, y)
-          }
           ring.forEach((p, j) => banks[j ? 'lineTo' : 'moveTo'](p.x / f.extent, p.y / f.extent))
           banks.closePath()
         }
@@ -960,8 +937,7 @@ async function buildLand(
             id = waterId[n]
             break
           }
-      const ceiling = 1.03 - Math.abs(at(baseGrade) - at(originalLevel)) / gap
-      let dist = Math.min(cov - 0.345, ceiling)
+      let dist = Math.min(cov - 0.345, 1.03 - Math.abs(at(baseGrade) - at(originalLevel)) / gap)
       if (p.r != null) {
         const edge = (network.halfWidth * 137) / 119,
           away = p.r - edge
@@ -974,27 +950,11 @@ async function buildLand(
           h -= Math.max(0, h - ceiling) * (1 - t * t * (3 - 2 * t))
         }
       }
-      return { x: p.x, z: p.z, y: p.y, h, dist, ceiling, id, seaM: at(offshore) }
+      return { x: p.x, z: p.z, y: p.y, h, dist, id, seaM: at(offshore) }
     }
-    function protectedBank(k) {
-      if (!paving) return false
-      for (let j = -2; j <= 2; j++)
-        for (let i = -2; i <= 2; i++) {
-          const n = k + i + j * cols
-          if (paving.cells.has(n) || paving.bridges.has(n) || paving.pinned[n]) return true
-        }
-      return false
-    }
-    const vertexBudget = 12000
-    const smoother = adaptive && mode !== 'adaptatif' ? bankSmoother(gap) : null
-    let addedVertices = 0
-    const localWater = smoother && mode !== 'lisse'
-    let patches4 = 0, patches8 = 0
-    let sampleBudget = 5400
-    let refinementMs = 0
-    function bankFace(poly, color, cell = null, sampled = false) {
+    function bankFace(poly, color) {
       if (poly.length < 3) return
-      let all = sampled ? poly : poly.map(bankVertex)
+      let all = poly.map(bankVertex)
       function split(points, threshold) {
         let a = points.at(-1),
           dry = [],
@@ -1019,59 +979,26 @@ async function buildLand(
         }
         return [dry, wet]
       }
-      const submerged = sampled && all.every(p => p.dist > 0)
-      const inland = sampled && all.every(p => p.dist < -0.075)
-      let [dry, wet] = submerged ? [[], all] : inland ? [all, []] : split(all, 0)
-      let [land, rim] = inland ? [all, []] : dry.length >= 3 ? split(dry, -0.075) : [dry, dry]
-      let waterFaces, rimFaces, landFaces
-      if (useCdt && cell !== null && wet.length >= 3 && dry.length >= 3 && (sampled || !protectedBank(cell))) {
-        const candidates = sampled ? null : shorePoints.get(cell)
-        const water = wet.slice(), border = rim.slice()
-        let added = 0
-        if (candidates && adaptive && addedVertices < vertexBudget)
-          added = adaptBank(water, border, candidates, gap, vertexBudget - addedVertices, !!smoother)
-        else if (candidates && !adaptive) refineBank(water, border, candidates, gap)
-        const waterMesh = triangulate(water)
-        const borderMesh = border.length >= 3 ? triangulate(border) : []
-        if (waterMesh && borderMesh) {
-          if (borderMesh.length) smoother?.join(water, border, waterMesh, borderMesh)
-          addedVertices += added
-          wet = water
-          rim = border
-          waterFaces = waterMesh
-          rimFaces = borderMesh
-          if (land.length >= 3) landFaces = triangulate(land)
-        }
-      }
+      let [dry, wet] = split(all, 0)
       if (wet.length >= 3) {
         let id = wet.find(p => p.id >= 0)?.id
-        if (id != null) {
-          function emit(p) {
-            p.node?.water.push(lake.length)
-            lake.push(p.x, p.h, p.z)
-            // Reuse the existing colour buffer to interpolate the bank field.
-            tones.push((p.seaM || 0) / 1000, 1 + Math.max(0, p.dist), 1)
-            flow.push(waterTypes[id], directions[2 * id], directions[2 * id + 1])
-          }
-          if (waterFaces) {
-            for (const index of waterFaces) emit(wet[index])
-          } else {
-            for (let i = 2; i < wet.length; i++) {
-              emit(wet[0])
-              emit(wet[i - 1])
-              emit(wet[i])
+        if (id != null)
+          for (let i = 2; i < wet.length; i++)
+            for (let p of [wet[0], wet[i - 1], wet[i]]) {
+              lake.push(p.x, p.h, p.z)
+              // Reuse the existing colour buffer to interpolate the bank field.
+              tones.push((p.seaM || 0) / 1000, 1 + Math.max(0, p.dist), 1)
+              flow.push(waterTypes[id], directions[2 * id], directions[2 * id + 1])
             }
-          }
-        }
       }
       if (dry.length < 3) return
-      function groundFan(list, tint, faces) {
+      let [land, rim] = split(dry, -0.075)
+      function groundFan(list, tint) {
         if (list.length < 3) return
         let ids = list.map(p => {
           let t = Math.max(0, Math.min(1, 1 + p.dist / 0.19))
           let y = p.y + (p.h - p.y) * t * t * (3 - 2 * t)
           let idx = extra(p.x, y, p.z, tint)
-          p.node?.ground.push(idx * 3)
           let green = Math.min(1, Math.max(0, 1 + p.dist / 0.29))
           let sand = Math.min(1, Math.max(0, 1 + p.dist / 0.095))
           let mix = 0.8 * green,
@@ -1082,14 +1009,10 @@ async function buildLand(
           }
           return idx
         })
-        if (faces) {
-          for (const index of faces) shoreIndices.push(ids[index])
-          return
-        }
         for (let i = 2; i < ids.length; i++) shoreIndices.push(ids[0], ids[i - 1], ids[i])
       }
-      groundFan(land, color || 0x91ac64, landFaces)
-      groundFan(rim, color || 0x91ac64, rimFaces)
+      groundFan(land, color || 0x91ac64)
+      groundFan(rim, color || 0x91ac64)
     }
     function shorePoint(k) {
       return {
@@ -1167,28 +1090,8 @@ async function buildLand(
                 b = shorePoint(k + 1),
                 c = shorePoint(k + cols),
                 e = shorePoint(k + cols + 1)
-              const segments = localWater && sampleBudget >= 9 && refinementMs < 90 && shorePoints.get(k)
-              if (segments && segments.length > 1 && !protectedBank(k)) {
-                const first = segments[0]
-                const bend = segments.some(s => {
-                  const cross = s.u * first.v - s.v * first.u
-                  const dot = s.u * first.u + s.v * first.v
-                  return dot <= 0 || Math.abs(cross) > 0.45 * dot
-                })
-                const n = bend && sampleBudget >= 49 && patches8 < 48 ? 8 : 4
-                const startPatch = performance.now()
-                const emitFace = face => bankFace(face, color, k, true)
-                const refined = refineWater([a, b, c, e], segments, gap, n, bankVertex, emitFace)
-                refinementMs += performance.now() - startPatch
-                if (refined) {
-                  sampleBudget -= (n - 1) ** 2
-                  if (n === 8) patches8++
-                  else patches4++
-                  continue
-                }
-              }
-              bankFace([a, c, b], color, k)
-              bankFace([b, c, e], color, k)
+              bankFace([a, c, b], color)
+              bankFace([b, c, e], color)
               continue
             }
             let a = vert(k, color),
@@ -1203,11 +1106,6 @@ async function buildLand(
             indices[used++] = e
           }
       }
-    if (smoother) {
-      const finishSmoothing = timing.begin('Lissage des rives')
-      smoother.apply(lake, xyz)
-      finishSmoothing()
-    }
     let g = new T.BufferGeometry()
     if (shoreIndices.length) {
       let merged = new Uint32Array(used + shoreIndices.length)
@@ -1305,8 +1203,6 @@ async function buildLand(
       paving.align(hd.userData.sample, scene)
       end()
     }
-    if (localWater) timing.mark('Grille eau · ' + patches4 + ' cellules 4× · ' + patches8 + ' cellules 8×')
-    if (adaptive) timing.mark('Rives adaptatives · ' + addedVertices + ' sommets ajoutés')
     meshDone()
     buildMs = performance.now() - started
   }

@@ -460,7 +460,8 @@ async function fieldAtlas(cx, cy, s, w, d, local, signal) {
     mz = nz * 2
   const crop = new Uint8Array(nx * nz),
     sources = []
-  async function loadUsdaCrops() {
+  async function raster(us) {
+    let root = us ? services.usda.url : services.aac.url
     let p = new URLSearchParams({
       bbox: [west, south, east, north].join(','),
       bboxSR: 4326,
@@ -472,8 +473,8 @@ async function fieldAtlas(cx, cy, s, w, d, local, signal) {
       renderingRule: '{"rasterFunction":"None"}',
       f: 'image',
     })
-    p.set('time', Date.UTC(2024, 0, 1))
-    let res = await request(services.usda.url + '/exportImage?' + p, {
+    if (us) p.set('time', Date.UTC(2024, 0, 1))
+    let res = await request(root + '/exportImage?' + p, {
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
       signal,
@@ -485,16 +486,28 @@ async function fieldAtlas(cx, cy, s, w, d, local, signal) {
     let grid = Lerc.decode(bytes)
     if (grid.width !== mx || grid.height !== mz) throw Error('Dimensions invalides')
     const map = new Uint8Array(256)
-    for (let [kind, values] of Object.entries({
-      1: [21, 22, 23, 24, 25, 26, 27, 28, 31, 32],
-      2: [1, 12, 13],
-      3: [61],
-      5: [176],
-      6: [66, 67, 68, 72, 75, 76, 77],
-      7: [69],
-      9: [5],
-      10: [36, 37],
-    }))
+    for (let [kind, values] of Object.entries(
+      us
+        ? {
+            1: [21, 22, 23, 24, 25, 26, 27, 28, 31, 32],
+            2: [1, 12, 13],
+            3: [61],
+            5: [176],
+            6: [66, 67, 68, 72, 75, 76, 77],
+            7: [69],
+            9: [5],
+            10: [36, 37],
+          }
+        : {
+            1: [130, 131, 132, 133, 134, 135, 136, 137, 138, 145, 146, 153],
+            2: [147],
+            3: [124],
+            5: [122],
+            6: [188],
+            7: [190],
+            9: [158],
+          },
+    ))
       for (let v of values) map[v] = +kind
     let found = 0
     for (let i = 0; i < crop.length; i++) {
@@ -504,14 +517,16 @@ async function fieldAtlas(cx, cy, s, w, d, local, signal) {
         c = map[grid.pixels[0][k + mx]],
         d = map[grid.pixels[0][k + mx + 1]]
       let t = a && (a === b || a === c || a === d) ? a : b && (b === c || b === d) ? b : c === d ? c : 0
-      if (t) {
+      if (t && (!us || !crop[i])) {
         found++
         crop[i] = t
       }
     }
-    if (found) sources.push('USDA CDL 2024')
+    if (found) sources.push(us ? 'USDA CDL 2024' : 'AAC 2024')
   }
   let jobs = []
+  if (!local && north > 41.5 && west < -52 && east > -141)
+    jobs.push(raster(false).catch(error => logIncident('AAC', error)))
   if (
     !local &&
     south < 49.5 &&
@@ -520,7 +535,7 @@ async function fieldAtlas(cx, cy, s, w, d, local, signal) {
     east > -125 &&
     !(west > -76 && east < -69 && south > 46.1)
   )
-    jobs.push(loadUsdaCrops().catch(error => logIncident('USDA', error)))
+    jobs.push(raster(true).catch(error => logIncident('USDA', error)))
   if ((east - west) * (north - south) < 1.6 && typeof DecompressionStream !== 'undefined') {
     const available = new Set((await regionalManifest()).fieldKeys)
     for (let x = Math.floor(west * 10) - 1; x <= Math.floor(east * 10) + 1; x++)

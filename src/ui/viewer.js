@@ -1,6 +1,7 @@
 import { state } from '../state.js'
 import { T, V, PI, cos, sin, tau } from '../engine/math.js'
-import { roadScene, renderRoad } from '../engine/route-overlay.js'
+import { createRenderer } from '../engine/hdr.js'
+import { updateRoad } from '../engine/route-overlay.js'
 import { shadows, world } from '../config.js'
 import { installMapShadows, alignMapShadows } from '../engine/shadows.js'
 import { protectCamera } from '../engine/camera.js'
@@ -13,7 +14,7 @@ const $ = id => document.getElementById(id)
 const M = $('map')
 state.S = new T.Scene()
 state.C = new T.PerspectiveCamera(12, 1, 0.02, 500)
-state.R = new T.WebGLRenderer({ antialias: true, alpha: true })
+state.R = createRenderer()
 state.R.shadowMap.enabled = true
 state.R.shadowMap.autoUpdate = false
 state.R.shadowMap.type = T.PCFShadowMap
@@ -28,29 +29,15 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
 let lastRendered = 0
 function setWaterTime() {
   lastRendered = performance.now()
-  if (waterPaused) return
   waveTime.value = reduceMotion.matches ? 0 : lastRendered * 0.001
 }
-let waterFrame = null
-let waterPaused = false
-
-export function setWaterPaused(paused) {
-  waterPaused = paused
-  if (paused) {
-    if (waterFrame !== null) cancelAnimationFrame(waterFrame)
-    waterFrame = null
-  } else {
-    scheduleWater()
-  }
-}
-
+let waterFrame
 function scheduleWater() {
-  if (!waterPaused && waterFrame === null && !document.hidden && !reduceMotion.matches && state.detailSpec?.land?.ink)
+  if (!waterFrame && !document.hidden && !reduceMotion.matches && state.detailSpec?.land?.ink)
     waterFrame = requestAnimationFrame(animateWater)
 }
 function animateWater() {
-  waterFrame = null
-  if (waterPaused) return
+  waterFrame = 0
   scheduleWater()
   if (document.hidden || reduceMotion.matches || frame || drag || performance.now() - lastRendered < 70)
     return
@@ -58,9 +45,6 @@ function animateWater() {
   setWaterTime()
 
   state.R.render(state.S, state.C)
-  state.R.autoClear = false
-  state.R.render(roadScene, state.C)
-  state.R.autoClear = true
 }
 
 // Periodic wave slopes and a broken crest mask, shared by every route.
@@ -303,12 +287,13 @@ function draw() {
   protectCamera()
   alignMapShadows(focusHeight, f)
   atmosphere(state.S)
-  state.R.render(state.S, state.C)
   if (!state.custom) {
+    state.R.render(state.S, state.C)
     pen.clearRect(0, 0, w, h)
     for (const id of ['start', 'peak']) $(id).style.visibility = 'hidden'
     return
   }
+  state.C.updateMatrixWorld()
   const proj = new T.Matrix4().multiplyMatrices(state.C.projectionMatrix, state.C.matrixWorldInverse),
     v = new V()
   function project(p) {
@@ -340,7 +325,8 @@ function draw() {
     }
     if (arr.length > 1) screenPaths.push(arr)
   }
-  renderRoad(w, h, f, screenPaths)
+  updateRoad(w, h, f, screenPaths)
+  state.R.render(state.S, state.C)
   let [mx, my] = project(mapPoint(state.activePoint || state.pts[0]))
   if (v.z >= -1 && v.z <= 1) {
     pen.beginPath()

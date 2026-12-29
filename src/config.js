@@ -59,6 +59,10 @@ export const services = {
     url: 'https://services5.arcgis.com/caWDr9qv9f34KIAZ/arcgis/rest/services/HydroLAKES_Polygons/FeatureServer/0',
   },
   usda: { label: 'USDA', url: 'https://pdi.scinet.usda.gov/image/rest/services/CDL_WM/ImageServer' },
+  aac: {
+    label: 'AAC',
+    url: 'https://www.agr.gc.ca/imagery-images/rest/services/annual_crop_inventory/2024/ImageServer',
+  },
   overpass: { label: 'Overpass', url: 'https://overpass-api.de/api/interpreter?data=' },
   wikidata: {
     label: 'Wikidata',
