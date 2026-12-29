@@ -302,7 +302,7 @@ function draw() {
   marker.visible = false
   protectCamera()
   alignMapShadows(focusHeight, f)
-  atmosphere(state.S)
+  atmosphere(state.S, focusHeight)
   if (!state.custom) {
     state.R.render(state.S, state.C)
     pen.clearRect(0, 0, w, h)

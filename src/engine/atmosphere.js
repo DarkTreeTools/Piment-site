@@ -21,7 +21,7 @@ vec3 clearAir(vec3 d,vec3 solarDir,float boost){
  vec3 mapped=sky/(1.+.68*sky);
  // Clear daylight: pale horizon graduating to a deeper blue overhead.
  float noon=smoothstep(.04,.36,s);
- vec3 gradient=mix(vec3(.62,.758,.92),vec3(.115,.328,.59),smoothstep(0.,.42,h));
+ vec3 gradient=mix(vec3(.68,1.04,1.89),vec3(.05,.22,.88),smoothstep(0.,.28,h));
  return mix(mapped,gradient,.82*noon*boost);
 }
 `
@@ -99,7 +99,8 @@ function prepareMist(scene) {
             )
           }
           shader.uniforms.airScale = opacity
-          const airWeight = obj.userData.water ? '0.' : '1.'
+          shader.uniforms.altitudeScale = state.S.userData.altitudeScale ??= { value: 1 }
+          shader.uniforms.clearDepth = state.S.userData.clearDepth ??= { value: 0 }
           shader.uniforms.airSun = state.S.userData.airSun ??= { value: new V(0, 1, 0) }
           shader.vertexShader =
             'varying vec3 airRay;\n' +
@@ -110,32 +111,31 @@ function prepareMist(scene) {
             )
           shader.fragmentShader =
             clearAirGLSL() +
-            'uniform vec3 airSun; varying vec3 airRay; uniform float airScale;\n' +
+            'uniform vec3 airSun; varying vec3 airRay; uniform float airScale, clearDepth, altitudeScale;\n' +
             replaceShader(
               replaceShader(shader.fragmentShader, '#include <fog_fragment>', ''),
               '#include <colorspace_fragment>',
               `
  #ifdef USE_FOG
- // Integrate an exponential density profile from the surface to the eye.
- vec3 rayM=airRay*airScale;
- float heightM=max(0.0,-dot(rayM,viewMatrix[1].xyz));
- float h=max(0.001,heightM/650.0);
- float pathM=length(rayM)*(1.0-exp(-h))/h;
- float daylight=smoothstep(-.095,.16,airSun.y);
- float extinction=1.-.48*daylight*(1.-smoothstep(1500.,18000.,pathM));
- // En vue plongeante, la distance caméra ne doit pas voiler toute la maquette.
- float overhead=smoothstep(.08,.55,-dot(normalize(airRay),viewMatrix[1].xyz));
- float transmission=exp(-2.99573227*pathM*extinction*mix(.68,.16,overhead)/40000.0);
- float middle=smoothstep(350.,2200.,pathM)*(1.-smoothstep(8500.,16500.,pathM));
- float ridge=smoothstep(8500.,23000.,pathM);
- transmission+=(1.-transmission)*${airWeight}*(.15*middle+.085*ridge);
- // Transform the viewing ray back into the same frame as the sky.
+ // Exclude the orbit camera's setback. Use axial depth so the clear
+ // foreground extends across the frame at the same distance.
  vec3 worldRay=normalize(airRay*mat3(viewMatrix));
- vec3 bankSky=clearAir(normalize(vec3(worldRay.x,max(0.,worldRay.y),worldRay.z)+vec3(0.,.00001,0.)),airSun,${airWeight});
- // Blend linear light before converting to display RGB.
- vec3 airTint=bankSky*mix(vec3(.81),vec3(.902,.9315,.955),daylight);
- float blueHaze=smoothstep(.04,.36,airSun.y)*${airWeight};
- airTint=mix(airTint,bankSky*vec3(.70,.845,.985),blueHaze);
+ float distanceM=max(0.,-airRay.z*airScale-clearDepth);
+ float grazing=1.-smoothstep(.09,.56,abs(worldRay.y));
+ // Local elevation above the base of the terrain, independent of relief exaggeration.
+ float elevation=max(0.,(cameraPosition.y+dot(airRay,viewMatrix[1].xyz))*altitudeScale);
+ float lowAir=exp(-elevation/1450.);
+ float sunFacing=max(0.,dot(worldRay,airSun));
+ float daylight=smoothstep(.015,.34,airSun.y);
+ float forwardGlow=pow(sunFacing,8.)*smoothstep(-.05,.12,airSun.y);
+ float opticalDepth=distanceM/19000.*smoothstep(0.,3700.,distanceM);
+ opticalDepth*=grazing*(.55+.5*lowAir+.16*forwardGlow);
+ // Cooler shadows behind the first ridge, then a soft transition into the sky.
+ vec3 transmission=exp(-opticalDepth*mix(vec3(1.),vec3(.82,1.,1.36),daylight));
+ vec3 bankSky=clearAir(normalize(vec3(worldRay.x,max(.0001,worldRay.y),worldRay.z)),airSun,1.);
+ vec3 blue=mix(vec3(.17,.43,1.18),bankSky,smoothstep(.28,2.25,opticalDepth));
+ vec3 airTint=mix(bankSky,blue,daylight);
+ airTint=mix(airTint,vec3(1.08,.92,.77),.23*forwardGlow);
  float golden=smoothstep(-.12,-.015,airSun.y)*(1.-smoothstep(.02,.42,airSun.y));
  vec3 dawnTint=mix(vec3(1.,.28,.09),vec3(.98,.45,.48),smoothstep(-.35,.35,airSun.x));
  // Lumière diffuse de l'horizon sur les surfaces qui regardent le ciel.
@@ -147,7 +147,10 @@ function prepareMist(scene) {
  gl_FragColor.rgb+=diffuseColor.rgb*dawnTint*skyWeight*dusk*(.21+.43*sunsetSide);
  #endif
  airTint=mix(airTint,dawnTint,golden*(.32+.55*max(0.,dot(worldRay,airSun))));
- gl_FragColor.rgb=mix(airTint,gl_FragColor.rgb,transmission);
+ // Preserve bright slopes and snow in linear HDR without lifting the foreground.
+ vec3 hazed=mix(airTint,gl_FragColor.rgb,transmission);
+ float lostLight=dot(gl_FragColor.rgb-hazed,vec3(.2126,.7152,.0722));
+ gl_FragColor.rgb=hazed+vec3(max(0.,lostLight));
  #endif
  #include <colorspace_fragment>
  `,
@@ -170,11 +173,16 @@ function prepareMist(scene) {
     }
   })
 }
-function atmosphere(scene) {
+function atmosphere(scene, focus) {
   if (!scene.userData.mistOpacity) prepareMist(scene)
   const unit = scene === state.S ? state.detailSpec?.unit || 0.001 : 1
-  if (scene === state.S) scene.userData.mistOpacity.value = 1 / unit
-  else {
+  if (scene === state.S) {
+    scene.userData.mistOpacity.value = 1 / unit
+    const elevationScale = (scene.userData.altitudeScale ??= { value: 1 })
+    elevationScale.value = 1 / (unit * (state.detailSpec?.land ? state.reliefChoice : 1))
+    const depth = (scene.userData.clearDepth ??= { value: 0 })
+    depth.value = Math.max(850, focus ? (0.84 * state.C.position.distanceTo(focus)) / unit : 0)
+  } else {
     const grazing =
       1 -
       T.MathUtils.smoothstep(Math.abs(state.C.getWorldDirection((atmosphere.dir ??= new V())).y), 0.12, 0.72)
