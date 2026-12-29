@@ -1,3 +1,4 @@
+import { applyHorizons } from './gtao.js'
 import { replaceShader } from '../shaders.js'
 import { state } from '../state.js'
 import { V, T } from './math.js'
@@ -90,6 +91,7 @@ function prepareMist(scene) {
         compile.call(this, shader, renderer)
         if (scene === state.S) {
           if (mat.isMeshStandardMaterial && !obj.userData.water) {
+            applyHorizons(shader, !!shader.uniforms.contactMap)
             shader.fragmentShader = replaceShader(
               shader.fragmentShader,
               '#include <opaque_fragment>',

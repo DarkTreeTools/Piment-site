@@ -1,5 +1,6 @@
 import { state } from '../state.js'
 import { T, V, PI, cos, sin, tau } from '../engine/math.js'
+import { updateHorizons } from '../engine/gtao.js'
 import { createRenderer } from '../engine/hdr.js'
 import { updateRoad } from '../engine/route-overlay.js'
 import { shadows, world } from '../config.js'
@@ -325,6 +326,7 @@ function draw() {
     if (arr.length > 1) screenPaths.push(arr)
   }
   updateRoad(w, h, f, screenPaths)
+  updateHorizons(state.R, state.S, state.C, state.detailSpec?.land)
   state.R.render(state.S, state.C)
   let [mx, my] = project(mapPoint(state.activePoint || state.pts[0]))
   if (v.z >= -1 && v.z <= 1) {
