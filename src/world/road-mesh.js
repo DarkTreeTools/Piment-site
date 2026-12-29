@@ -296,11 +296,20 @@ export function buildRoadMesh({
     materials(mat) {
       let list = [
         mat,
-        ...[0x887962, 0xfff6db, 0x414857, 0x43464a].map(
-          color => new T.MeshBasicMaterial({ color, side: T.DoubleSide }),
-        ),
+        // Shoulder, edge paint, worn asphalt and exposed deck sides.
+        ...[
+          [0x887962, 0.89],
+          [0xe6dec6, 0.66],
+          [0x484e58, 0.81],
+          [0x56585c, 0.84],
+        ].map(([color, roughness]) => new T.MeshStandardMaterial({ color, roughness, side: T.DoubleSide })),
+        new T.MeshStandardMaterial({
+          vertexColors: true,
+          color: 0xd5d5d5,
+          roughness: 0.87,
+          side: T.DoubleSide,
+        }),
       ]
-      list.push(new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide }))
 
       list.dispose = () => list.forEach(m => m.dispose())
       return list
@@ -319,6 +328,8 @@ export function buildRoadMesh({
         g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
         g.setIndex(new T.BufferAttribute(indices, 1))
         let deck = new T.Mesh(g, this.materials(new T.MeshBasicMaterial()))
+        deck.receiveShadow = true
+        g.computeVertexNormals()
         deck.name = 'Tabliers indépendants'
         scene.add(deck)
         // The line between the two bearings follows the shore elevations.
@@ -354,6 +365,7 @@ export function buildRoadMesh({
           for (let i = 0; i < vertices.count; i++)
             vertices.setY(i, baseY[3 * i + 1] + offsets[i] * adjustment)
           vertices.needsUpdate = true
+          g.computeVertexNormals()
           g.boundingBox = null
           g.boundingSphere = null
           for (const points of profiles.values())

@@ -25,40 +25,54 @@ vec3 clearAir(vec3 d,vec3 solarDir,float boost){
 }
 `
 }
+// Shared single-channel grain. Mipmaps average the pattern towards neutral at distance.
+let grain
+function finishTexture() {
+  if (grain) return grain
+  let seed = 731
+  const pixels = Uint8Array.from({ length: 128 * 128 }, () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return seed >>> 24
+  })
+  grain = new T.DataTexture(pixels, 128, 128, T.RedFormat)
+  grain.wrapS = grain.wrapT = T.RepeatWrapping
+  grain.generateMipmaps = true
+  grain.minFilter = T.LinearMipmapLinearFilter
+  grain.magFilter = T.LinearFilter
+  grain.needsUpdate = true
+  return grain
+}
 function varyFinish(obj, mat) {
-  if (!mat?.isMeshStandardMaterial || mat.userData.varied || obj.geometry?.attributes.soilFinish) return
+  if (!mat?.isMeshStandardMaterial || mat.userData.varied) return
   mat.userData.varied = true
-  if (mat.roughness === 1)
-    mat.roughness = /sapin|pin|chene|erable|bouleau|herbes|haie|epinette/.test(obj.name)
-      ? 0.94
-      : /Tour|Atelier|Usine|Sommet/.test(obj.name)
-        ? 0.83
-        : 0.89
+  if (mat.roughness === 1) mat.roughness = /Tour|Atelier|Usine|Sommet/.test(obj.name) ? 0.72 : 0.85
   const compile = mat.onBeforeCompile,
     key = mat.customProgramCacheKey()
-  mat.customProgramCacheKey = () => key + '-finish'
+  mat.customProgramCacheKey = () => key + '-grain'
   mat.onBeforeCompile = function (shader, renderer) {
     compile.call(this, shader, renderer)
+    shader.uniforms.finishGrain = { value: finishTexture() }
     shader.vertexShader =
-      'varying float finishDelta;\n' +
+      'varying vec2 finishUV;\n' +
       replaceShader(
         shader.vertexShader,
         '#include <begin_vertex>',
         `#include <begin_vertex>
+ vec3 surfacePoint=position;
  #ifdef USE_INSTANCING
- vec3 anchor=instanceMatrix[3].xyz;
- #else
- vec3 anchor=modelMatrix[3].xyz+position*.15;
+ surfacePoint=(instanceMatrix*vec4(position,1.)).xyz;
  #endif
- finishDelta=.032*sin(dot(anchor,vec3(17.13,3.7,29.21)));
- `,
+ finishUV=surfacePoint.xz+surfacePoint.y*vec2(.71,-.49);`,
       )
     shader.fragmentShader =
-      'varying float finishDelta;\n' +
+      'varying vec2 finishUV;uniform sampler2D finishGrain;\n' +
       replaceShader(
         shader.fragmentShader,
-        '#include <roughnessmap_fragment>',
-        '#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+finishDelta,.04,1.)*.755;',
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+ float patches=texture2D(finishGrain,finishUV*.14).r-.5;
+ float grainDetail=texture2D(finishGrain,finishUV.yx*1.31).r-.5;
+ roughnessFactor=clamp(roughnessFactor+.22*patches+.16*grainDetail,.04,1.);`,
       )
   }
 }
@@ -79,7 +93,7 @@ function prepareMist(scene) {
             shader.fragmentShader = replaceShader(
               shader.fragmentShader,
               '#include <opaque_fragment>',
-              '// Broad reflected skylight and a tighter sun highlight.\n vec3 shineView=normalize(vViewPosition);\n vec3 shineRay=reflect(-shineView,normal);\n float skyFacing=smoothstep(-.18,.72,dot(shineRay,viewMatrix[1].xyz));\n float rim=pow(1.-clamp(dot(normal,shineView),0.,1.),3.);\n float gloss=1.-roughnessFactor;\n float day=smoothstep(-.06,.3,airSun.y);\n vec3 skyTint=mix(vec3(.97,.76,.55),vec3(.48,.74,1.),skyFacing);\n float softLight=0.;\n #if NUM_DIR_LIGHTS > 0\n softLight=pow(max(0.,dot(shineRay,directionalLights[0].direction)),5.);\n #endif\n outgoingLight+=2.1053125*(reflectedLight.directSpecular+reflectedLight.indirectSpecular);\n outgoingLight+=.475*day*gloss*(skyTint*(.038+.56*rim)*(.35+.65*skyFacing)+vec3(1.,.91,.72)*softLight*.26);\n#include <opaque_fragment>',
+              '// Broad reflected skylight and a tighter sun highlight.\n vec3 shineView=normalize(vViewPosition);\n vec3 shineRay=reflect(-shineView,normal);\n float skyFacing=smoothstep(-.18,.72,dot(shineRay,viewMatrix[1].xyz));\n float rim=pow(1.-clamp(dot(normal,shineView),0.,1.),3.);\n float gloss=1.-roughnessFactor;\n float day=smoothstep(-.06,.3,airSun.y);\n vec3 skyTint=mix(vec3(.97,.76,.55),vec3(.48,.74,1.),skyFacing);\n float softLight=0.;\n #if NUM_DIR_LIGHTS > 0\n softLight=pow(max(0.,dot(shineRay,directionalLights[0].direction)),5.);\n #endif\n\n outgoingLight+=.22*day*gloss*(skyTint*(.038+.56*rim)*(.35+.65*skyFacing)+vec3(1.,.91,.72)*softLight*.26);\n#include <opaque_fragment>',
             )
           }
           shader.uniforms.airScale = opacity

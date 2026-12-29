@@ -428,7 +428,7 @@ function farmLandscape(scene, hd, w, d, nx, nz, cover, hints, clear, network, at
  float fieldMix=4.*fieldEdge.a*(1.-fieldEdge.a);
  plot=mix(plot,fieldEdge,.62*fieldMix);
  float track=texture2D(farmRoad,fUV).a;
- vec3 meadow=pow(plot.rgb,vec3(2.2));
+ vec3 meadow=sRGBTransferEOTF(plot).rgb;
  diffuseColor.rgb=mix(diffuseColor.rgb,meadow,smoothstep(.025,.975,plot.a+edgeNoise*.11*fieldMix));
  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.77,.69,.49),track*.8);
  `,

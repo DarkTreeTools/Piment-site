@@ -1030,9 +1030,22 @@ async function buildLand(
       num = 0,
       used = 0
     const colorsById = new Map()
-    const surfaceFinish = [0.93, 0.84, 0.98, 0.89, 0.95, 0.96, 0.97, 0.86, 0.91, 0.83, 0.92]
-    let finish = new Uint8Array(Math.ceil(xyz.length / 3)),
-      localFinish = 237
+    // Linear palette gain and perceptual roughness, indexed by land cover.
+    const surfaces = [
+      [0.54, 0.86],
+      [1, 0.45],
+      [0.65, 0.81],
+      [0.71, 0.76],
+      [0.57, 0.85],
+      [0.62, 0.84],
+      [0.49, 0.87],
+      [0.68, 0.83],
+      [0.86, 0.78],
+      [0.58, 0.68],
+      [0.62, 0.89],
+    ].map(([gain, roughness]) => [Math.round(gain * 255), Math.round(roughness * 255)])
+    let finish = new Uint8Array(2 * Math.ceil(xyz.length / 3)),
+      localFinish = surfaces[0]
     function vert(k, color) {
       if (refs[k] >= 0 && palette[k] === color) return refs[k]
       return (refs[k] = extra(
@@ -1052,12 +1065,13 @@ async function buildLand(
         xyz = v
         rgb = c
       }
-      if (num >= finish.length) {
+      if (2 * num >= finish.length) {
         let next = new Uint8Array(finish.length * 2)
         next.set(finish)
         finish = next
       }
-      finish[num] = localFinish
+      finish[2 * num] = localFinish[0]
+      finish[2 * num + 1] = localFinish[1]
       let col = colorsById.get(color)
       if (!col) {
         col = new T.Color(color)
@@ -1076,7 +1090,7 @@ async function buildLand(
     for (let j = 0; j < nz; j++)
       for (let i = 0; i < nx; i++) {
         let color = landColors[j * nx + i]
-        localFinish = Math.round(255 * (surfaceFinish[coverMap[j * nx + i]] ?? 0.93))
+        localFinish = surfaces[coverMap[j * nx + i]] ?? surfaces[0]
         for (let y = 0; y < 2; y++)
           for (let x = 0; x < 2; x++) {
             let k = (2 * j + y) * cols + i * 2 + x
@@ -1143,23 +1157,23 @@ async function buildLand(
       }
     }
     g.userData.valleyMs = performance.now() - aoStart
-    g.setAttribute('soilFinish', new T.BufferAttribute(finish.subarray(0, num), 1, true))
+    g.setAttribute('soilFinish', new T.BufferAttribute(finish.subarray(0, 2 * num), 2, true))
     const baseSoil = mat.onBeforeCompile
     mat.onBeforeCompile = function (shader, renderer) {
       baseSoil.call(this, shader, renderer)
       shader.vertexShader =
-        'attribute float soilFinish; varying float vFinish;\n' +
+        'attribute vec2 soilFinish; varying vec2 vFinish;\n' +
         replaceShader(
           shader.vertexShader,
           '#include <begin_vertex>',
           '#include <begin_vertex>\nvFinish=soilFinish;',
         )
       shader.fragmentShader =
-        'varying float vFinish;\n' +
+        'varying vec2 vFinish;\n' +
         replaceShader(
           shader.fragmentShader,
           '#include <roughnessmap_fragment>',
-          '#include <roughnessmap_fragment>\nroughnessFactor=clamp(vFinish+.13*textureTone,.81,1.)*.795;',
+          '#include <roughnessmap_fragment>\ndiffuseColor.rgb*=vFinish.x; roughnessFactor=vFinish.y+.18*textureTone;',
         )
     }
     naturalMaterial(mat, habitatIds, nx, nz, mapWidth, mapDepth, landColors)
@@ -1501,11 +1515,12 @@ async function buildLand(
         'uniform sampler2D contactMap;uniform vec2 contactSpan;\n' +
         replaceShader(
           shader.fragmentShader,
-          '#include <roughnessmap_fragment>',
-          `
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
  float contact=texture2D(contactMap,groundPos.xz/contactSpan+.5).r;
- diffuseColor.rgb*=1.-vec3(.58,.53,.42)*contact;
- #include <roughnessmap_fragment>`,
+ vec3 visibilityGround=1.-vec3(.58,.53,.42)*contact;
+ reflectedLight.directDiffuse*=visibilityGround;
+ reflectedLight.indirectDiffuse*=visibilityGround;`,
         )
     }
     hd.geometry.addEventListener('dispose', () => tex.dispose())
