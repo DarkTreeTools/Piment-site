@@ -9,10 +9,29 @@ import { showRide } from './panel.js'
 import { tzlookup } from '../../lib/tz-lookup.js'
 import { rad, instant, civil, lightScene } from './sky.js'
 import { setupLand } from './terrain.js'
-function loadRide(parsed, land = null, freshImport = false, timing) {
+import { extendTerrain } from '../world/extension.js'
+import { contour } from './contour.js'
+import { world } from '../config.js'
+async function loadRide(parsed, land = null, freshImport = false, timing, signal) {
   const rideDone = timing.begin('Tracé, profil et préparation de la scène')
   const ride = buildRide(parsed, land)
   const { rideGroup, modelTracks, w, d, valid, lo, vertical, scale, points } = ride
+  if (land?.extensionSource) {
+    const done = timing.begin('Relief périphérique')
+    try {
+      const loops = contour(modelTracks, land, world.span, 60)
+      await extendTerrain(land, loops, signal, (n, total) => {
+        document.getElementById('loadStep').textContent = 'Relief périphérique · ' + n + '/' + total
+      })
+    } catch (error) {
+      signal.throwIfAborted()
+      report('Relief périphérique', error)
+    } finally {
+      land.extensionSource = null
+      done()
+    }
+    signal.throwIfAborted()
+  }
   state.modelTracks = modelTracks
   clearRide(marker)
   setRoadScale(land ? unitsPerMetre(scale, points[0].lat) : scale, land, valid, lo, vertical)

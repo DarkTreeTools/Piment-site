@@ -58,7 +58,9 @@ export function contour(tracks, land, span, percent) {
       z = (z / 9 - center) / scale
       const u = Math.sign(x) * Math.min(Math.abs(x), land.w / 2 - 0.0001)
       const v = Math.sign(z) * Math.min(Math.abs(z), land.d / 2 - 0.0001)
-      return { x, z, y: land.height(u, v), outside: u !== x || v !== z }
+      const outer = u !== x || v !== z
+      const y = outer && percent <= 60 ? land.extension?.height(x, z) : undefined
+      return { x, z, y: y ?? land.height(u, v), outside: outer && y == null }
     })
     loop.push(loop[0])
     loops.push(loop)

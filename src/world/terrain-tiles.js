@@ -51,6 +51,18 @@ function computeFrame(points) {
     y0,
   }
 }
+export async function elevationPixels(key, signal) {
+  const bitmap = await elevationImage(key, signal)
+  try {
+    const canvas = createCanvas()
+    canvas.width = canvas.height = 256
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(bitmap, 0, 0)
+    return ctx.getImageData(0, 0, 256, 256).data
+  } finally {
+    bitmap.close()
+  }
+}
 async function loadTerrainTiles({
   x0,
   y0,
@@ -80,16 +92,11 @@ async function loadTerrainTiles({
     for (let x = Math.floor(x0); x <= Math.floor(x0 + mapWidth / unit); x++)
       for (let y = Math.floor(y0); y <= Math.floor(y0 + mapDepth / unit); y++) {
         jobs.push(async () => {
-          let bitmap = await elevationImage(zoom + '/' + x + '/' + y, signal).catch(error => {
+          const pixels = await elevationPixels(zoom + '/' + x + '/' + y, signal).catch(error => {
             logIncident('Mapzen', error)
             throw Object.assign(new Error('Mapzen', { cause: error }), { source: 'Mapzen' })
           })
-          let canvas = createCanvas()
-          canvas.width = canvas.height = 256
-          let tileContext = canvas.getContext('2d')
-          tileContext.drawImage(bitmap, 0, 0)
-          bitmap.close()
-          tiles.set(x + ',' + y, tileContext.getImageData(0, 0, 256, 256).data)
+          tiles.set(x + ',' + y, pixels)
         })
         if (template) {
           const tile = { x, y }

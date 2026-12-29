@@ -63,12 +63,11 @@ function protectCamera() {
       [0, 1],
       [0, -1],
     ]) {
-      let y = (mesh.userData.hd ? (_, a, b) => mesh.userData.sample(a, b) : groundBelow)(
-        mesh,
-        pos.x + dx * state.C.near,
-        pos.z + dz * state.C.near,
-      )
-      floor = Math.max(floor, mesh.userData.hd ? y * reliefRatio : y)
+      const x = pos.x + dx * state.C.near,
+        z = pos.z + dz * state.C.near
+      const sample = mesh.userData.hd ? mesh.userData.sample : mesh.userData.peripheralHeight
+      const y = sample ? (sample(x, z) ?? -Infinity) * reliefRatio : groundBelow(mesh, x, z)
+      floor = Math.max(floor, y)
     }
   }
   state.S.traverse(probe)

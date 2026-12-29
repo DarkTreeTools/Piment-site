@@ -580,7 +580,8 @@ async function buildLand(
   sides.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
   sides.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
   sides.computeVertexNormals()
-  scene.add(new T.Mesh(sides, ground.material))
+  const sideMesh = new T.Mesh(sides, ground.material)
+  scene.add(sideMesh)
   // Two samples per terrain edge. Keep the shoreline on its original shared edge.
 
   baseDone()
@@ -1515,6 +1516,7 @@ async function buildLand(
   }
   return {
     network,
+    extensionSource: local ? null : { tiles, sideMesh, metre },
     ink,
     waterTypes,
     waterAt,

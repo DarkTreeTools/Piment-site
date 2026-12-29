@@ -109,7 +109,13 @@ function drawGuides(land, project) {
   if (guideCache?.land !== land || guideCache.key !== key) {
     $('clearValue').textContent = margin + ' %'
     $('fadeValue').textContent = width + ' %'
-    $('fadeTotal').textContent = 'Limite bleue à ' + (margin + width) + ' % du grand axe du parcours'
+    const info = land.extension
+    $('fadeTotal').textContent =
+      'Bleu à ' +
+      (margin + width) +
+      ' % · ' +
+      (info ? 'Relief à 60 % (+' + info.count + ' tuiles)' : 'Terrain initial')
+    if (info?.failed) $('fadeTotal').textContent += ' · ' + info.failed + ' indisponibles'
     const lines = [margin, margin + width].map(percent =>
       contour(state.modelTracks, land, world.span, percent),
     )
