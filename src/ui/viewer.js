@@ -1,4 +1,5 @@
 import { state } from '../state.js'
+import { pickSurface } from '../engine/surface-bvh.js'
 import { contour } from '../world/contour.js'
 import { T, V, PI, cos, sin, tau } from '../engine/math.js'
 import { updateHorizons } from '../engine/gtao.js'
@@ -162,6 +163,7 @@ $('reliefChoices').onclick = e => {
   }
 }
 function setRoadScale(unit, land, valid, lo, vertical) {
+  pendingZoom = null
   guideCache = null
   if (state.detailSpec?.land !== land) state.detailSpec?.land?.ink?.dispose()
   state.detailSpec = { unit, land, valid, lo, vertical }
@@ -220,7 +222,9 @@ function mapPoint(p) {
 }
 
 state.modelTracks = state.tracks
+let pendingZoom = null
 function resetView() {
+  pendingZoom = null
   state.target.set(0, state.custom ? 1 : 0, 0)
   state.pitch = initialPitch
   state.angle = state.custom ? 0 : -0.28
@@ -233,6 +237,11 @@ function queueDraw() {
   if (!frame)
     frame = requestAnimationFrame(() => {
       frame = 0
+      if (pendingZoom) {
+        const { factor, x, y } = pendingZoom
+        pendingZoom = null
+        return magnify(factor, x, y)
+      }
       draw()
     })
 }
@@ -440,7 +449,7 @@ function magnify(factor, x = 0, y = 0) {
   ray.setFromCamera(new T.Vector2((2 * x) / M.clientWidth, (-2 * y) / M.clientHeight), state.C)
   let focus = anchor(x + M.clientWidth / 2, y + M.clientHeight / 2, 12)
   if (!focus) {
-    focus = ray.intersectObjects(surfaces, false)[0]?.point
+    focus = pickSurface(ray, surfaces)
     if (focus) focus.y /= reliefRatio
   }
   let old = state.zoom
@@ -480,7 +489,8 @@ M.addEventListener(
     const delta = Math.max(-320, Math.min(320, e.deltaY * (e.deltaMode ? 16 : 1)))
     const x = e.clientX - box.left - box.width / 2,
       y = e.clientY - box.top - box.height / 2
-    magnify(Math.exp(-delta * 0.0022), x, y)
+    pendingZoom = { factor: (pendingZoom?.factor ?? 1) * Math.exp(-delta * 0.0022), x, y }
+    queueDraw()
   },
   { passive: false },
 )

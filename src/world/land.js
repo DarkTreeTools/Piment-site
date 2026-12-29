@@ -19,6 +19,7 @@ import { footprintMask } from './contour.js'
 import { naturalProfiles, propNoise } from './town.js'
 import { riverInk, waterMaterial } from '../engine/water.js'
 import { groundMaterial } from '../engine/ground.js'
+import { indexSurface } from '../engine/surface-bvh.js'
 import { identifyDecks } from './bridges.js'
 import { gradeRoads } from './roads.js'
 import { contactSize, terrainContacts, deckContacts, applyContacts } from './occlusion.js'
@@ -1215,6 +1216,10 @@ async function buildLand(
     scene.add(water)
   }
 
+  const indexDone = timing.begin('Index de pointage du terrain et de l’eau')
+  indexSurface(hd)
+  if (water) indexSurface(water)
+  indexDone()
   const plantsDone = timing.begin('Placement végétation et maisons')
   let clearance = createCanvas()
   clearance.width = clearance.height = 1024
