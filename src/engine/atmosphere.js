@@ -167,6 +167,14 @@ function prepareMist(scene) {
    float cover=mix(smoothstep(.02,.96,edge),1.,smoothstep(.83,.97,t));
    vec3 cloud=bankColor(worldRay,airSun);
    cloud*=1.+(.21+.28*billow)*(1.-smoothstep(.68,.97,t));
+   #ifdef BANK_PLANT
+   // Conserver la teinte du feuillage à contre-jour, puis effacer les silhouettes.
+   float veil=smoothstep(.54,.91,cover);
+   vec3 leaf=max(diffuseColor.rgb,vec3(0.));
+   vec3 tint=leaf/max(.025,max(leaf.r,max(leaf.g,leaf.b)));
+   cloud*=mix(vec3(1.),tint,.31*(1.-veil));
+   cover=mix(cover*cover,1.,veil);
+   #endif
    gl_FragColor.rgb=mix(gl_FragColor.rgb,cloud,cover);
  }
  #endif
