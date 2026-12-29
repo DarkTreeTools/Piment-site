@@ -1504,7 +1504,7 @@ async function buildLand(
           '#include <roughnessmap_fragment>',
           `
  float contact=texture2D(contactMap,groundPos.xz/contactSpan+.5).r;
- diffuseColor.rgb*=1.-.46*contact;
+ diffuseColor.rgb*=1.-vec3(.58,.53,.42)*contact;
  #include <roughnessmap_fragment>`,
         )
     }

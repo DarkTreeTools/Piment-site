@@ -17,7 +17,8 @@ state.C = new T.PerspectiveCamera(12, 1, 0.02, 500)
 state.R = createRenderer()
 state.R.shadowMap.enabled = true
 state.R.shadowMap.autoUpdate = false
-state.R.shadowMap.type = T.PCFShadowMap
+// Le filtre PCSS lit les profondeurs brutes de chaque cascade.
+state.R.shadowMap.type = T.BasicShadowMap
 M.append(state.R.domElement)
 state.R.setPixelRatio(Math.min(devicePixelRatio, 2))
 
@@ -111,7 +112,6 @@ for (const resolution of shadows.cascades) {
   light.castShadow = true
   light.shadow.mapSize.set(resolution, resolution)
   light.shadow.autoUpdate = false
-  light.shadow.bias = -0.00002
   mapLights.push(light)
   state.S.add(light)
 }
@@ -121,7 +121,6 @@ const overlay = document.createElement('canvas'),
 overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none'
 state.R.shadowMap.enabled = true
 state.R.shadowMap.autoUpdate = false
-state.R.shadowMap.type = T.PCFShadowMap
 M.append(overlay)
 state.target = new V()
 const initialPitch = Math.atan2(21, 25)
