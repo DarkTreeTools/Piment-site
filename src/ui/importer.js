@@ -108,8 +108,7 @@ async function importWithRelief(source, selectedAt) {
     $('loadStep').textContent = 'Création de la scène 3D'
     await paintFrame()
     if (importId !== state.importNumber) return
-    await loadRide(parsed, terrain, true, timing, signal)
-    if (importId !== state.importNumber) return
+    loadRide(parsed, terrain, true, timing)
     timing.mark('Scène complète soumise')
     await paintFrame()
     status = useFallback ? 'Secours' : 'Terminé'

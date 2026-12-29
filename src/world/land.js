@@ -14,7 +14,8 @@ import { sceneryMap, quarryAtlas } from './scenery.js'
 import { townGrid } from './urban.js'
 import { TileReader, BinaryReader } from '../../lib/vector-tile.js'
 import { naturalType, naturalMaterial, miniBatch } from './vegetation.js'
-import { computeFrame, loadTerrainTiles } from './terrain-tiles.js'
+import { computeFrame, expandFrame, loadTerrainTiles } from './terrain-tiles.js'
+import { footprintMask } from './contour.js'
 import { naturalProfiles, propNoise } from './town.js'
 import { riverInk, waterMaterial } from '../engine/water.js'
 import { groundMaterial } from '../engine/ground.js'
@@ -38,7 +39,8 @@ async function buildLand(
   let { groups, valid } = parsed,
     points = groups.flat(),
     origin = points[0]
-  const frame = computeFrame(points)
+  const original = computeFrame(points)
+  const frame = local ? original : expandFrame(original, groups)
   const { projectX, projectZ, cx, cy, mapScale, mapWidth, mapDepth, zoom, tilesPerAxis, unit, x0, y0 } = frame
   let canvas = createCanvas()
   canvas.width = canvas.height = 960
@@ -52,7 +54,7 @@ async function buildLand(
       cos(Math.atan(Math.sinh(tau * (0.5 - cy))))) /
     mapScale
   const fieldsDone = timing.begin('Données agricoles')
-  const agJob = fieldAtlas(cx, cy, mapScale, mapWidth, mapDepth, local, signal)
+  const agJob = fieldAtlas(cx, cy, mapScale, mapWidth, mapDepth, local, signal, frame.loops)
     .catch(error => {
       logIncident('Agriculture', error)
       return { fields: [], sources: [], crop: [] }
@@ -61,14 +63,14 @@ async function buildLand(
   const northDone = timing.begin('Occupation du sol et hydrographie')
   let lookup = local
     ? null
-    : northAtlas(cx, cy, mapScale, mapWidth, mapDepth, minWidth, signal)
+    : northAtlas(cx, cy, mapScale, mapWidth, mapDepth, minWidth, signal, frame.loops)
         .catch(e => {
           logIncident('Atlas nord-américain', e)
           return null
         })
         .finally(northDone)
   const atlasDone = timing.begin('Biomes')
-  const atlasJob = biomeAtlas(cx, cy, mapScale, mapWidth, mapDepth).finally(atlasDone)
+  const atlasJob = biomeAtlas(cx, cy, mapScale, mapWidth, mapDepth, frame.loops).finally(atlasDone)
   // Le catalogue et les tuiles peuvent démarrer avant le décodage des biomes.
   atlasJob.catch(() => {})
   const sourceDone = timing.begin('Accès au catalogue cartographique')
@@ -302,6 +304,7 @@ async function buildLand(
   }
   const tilesDone = timing.begin('Tuiles, décodage et dessin')
   const { tiles, bundled, estimated, missing } = await loadTerrainTiles({
+    selected: frame.selected,
     x0,
     y0,
     mapWidth,
@@ -323,6 +326,7 @@ async function buildLand(
     min = Infinity,
     max = -Infinity
   const metres = unitsPerMetre(mapScale, origin.lat)
+  const inside = footprintMask(frame, nx * 2, nz * 2)
   const shoreJob = mappedTiles.size
     ? prepareShoreGrid(
         { cols: nx * 2 + 1, rows: nz * 2 + 1, res, mappedTiles, x0, y0, unit, mapWidth, mapDepth, metres },
@@ -364,7 +368,13 @@ async function buildLand(
         let k = 4 * ((a & 255) + 256 * (b & 255))
         return tile[k] * 256 + tile[k + 1] + tile[k + 2] / 256 - 32768
       }
-      let center = elevation(Math.round(x), Math.round(y)) ?? 0,
+      let center =
+          elevation(Math.round(x), Math.round(y)) ??
+          elevation(u, v) ??
+          elevation(u + 1, v) ??
+          elevation(u, v + 1) ??
+          elevation(u + 1, v + 1) ??
+          NaN,
         dx = x - u,
         dy = y - v
       h =
@@ -376,10 +386,29 @@ async function buildLand(
   for (let j = 0; j <= nz; j++)
     for (let i = 0; i <= nx; i++) {
       let h = sampleMetres(i, j)
-      min = Math.min(min, h)
-      max = Math.max(max, h)
+      if (Number.isFinite(h) && inside((i / nx - 0.5) * mapWidth, (j / nz - 0.5) * mapDepth)) {
+        min = Math.min(min, h)
+        max = Math.max(max, h)
+      }
       heights.push(h)
     }
+  // Prolonger les échantillons de bord uniquement pour les filtres de lissage.
+  // Les coins sans tuile ne doivent pas former de falaises à l'altitude zéro.
+  if (frame.loops) {
+    if (!Number.isFinite(min)) throw Error('Relief absent du contour')
+    for (let j = 0; j <= nz; j++) {
+      const start = j * (nx + 1),
+        end = start + nx
+      let k = start
+      while (k <= end && !Number.isFinite(heights[k])) k++
+      if (k > end) {
+        heights.fill(min, start, end + 1)
+        continue
+      }
+      heights.fill(heights[k], start, k)
+      for (; k <= end; k++) if (!Number.isFinite(heights[k])) heights[k] = heights[k - 1]
+    }
+  }
   let metre = unitsPerMetre(mapScale, origin.lat),
     factor = Math.min(8, 3 / Math.max(0.001, (max - min) * metre)),
     scene = new T.Group()
@@ -494,35 +523,19 @@ async function buildLand(
     tones = [],
     flow = []
   let landColors = new Uint32Array(nx * nz),
-    walls = [],
-    positions = [],
-    colors = [],
     trees = [],
     houses = []
-  function vertex(i, j) {
-    return new V((i / nx - 0.5) * mapWidth, gridHeight(i, j), (j / nz - 0.5) * mapDepth)
-  }
-  function face(a, b, c, color) {
-    let col = new T.Color(color)
-    for (let p of [a, b, c]) {
-      positions.push(...p.toArray())
-      colors.push(col.r, col.g, col.b)
-    }
-  }
-  function edge(a, b) {
-    walls.push([a, b])
-  }
   for (let j = 0; j < nz; j++)
     for (let i = 0; i < nx; i++) {
-      let a = vertex(i, j),
-        b = vertex(i + 1, j),
-        c = vertex(i, j + 1),
-        e = vertex(i + 1, j + 1),
+      const h = gridHeight(i, j),
         cell = j * nx + i,
         k = coverMap[cell],
         region = biomeMap[cell]
-      a.region = region
-      let slope = Math.hypot(((b.y - a.y) * nx) / mapWidth, ((c.y - a.y) * nz) / mapDepth) / factor
+      const slope =
+        Math.hypot(
+          ((gridHeight(i + 1, j) - h) * nx) / mapWidth,
+          ((gridHeight(i, j + 1) - h) * nz) / mapDepth,
+        ) / factor
       let color = [
         slope > 0.42 ? 0xb4ae99 : 0x9dce68,
         0x48b9e4,
@@ -543,13 +556,7 @@ async function buildLand(
       if (habitatIds[cell] > 1) color = naturalProfiles[habitatIds[cell]][2]
       if (k !== 1) {
         landColors[cell] = color
-        face(a, c, b, color)
-        face(b, c, e, color)
       }
-      if (!i) edge(a, c)
-      if (!j) edge(b, a)
-      if (i === nx - 1) edge(e, b)
-      if (j === nz - 1) edge(c, e)
     }
   const meanLand = new T.Color(0),
     swatch = new T.Color()
@@ -560,28 +567,7 @@ async function buildLand(
       dryCells++
     }
   if (dryCells) scene.userData.landMean = meanLand.multiplyScalar(1 / dryCells)
-  let geometry = new T.BufferGeometry()
-  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
-  geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-  geometry.computeVertexNormals()
   let interval = [1, 2, 5, 10, 20, 50, 100, 200, 500].find(i => i >= (max - min) / 18) || 1000
-  let ground = new T.Mesh(geometry, groundMaterial(interval * metre * factor, min / interval))
-  ground.userData.surface = true
-  scene.add(ground)
-  positions = []
-  colors = []
-  for (let [a, b] of walls) {
-    let c = a.clone().setY(-0.48),
-      d = b.clone().setY(-0.48)
-    face(a, b, c, 0xb39265)
-    face(b, d, c, 0xcaa476)
-  }
-  let sides = new T.BufferGeometry()
-  sides.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
-  sides.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-  sides.computeVertexNormals()
-  const sideMesh = new T.Mesh(sides, ground.material)
-  scene.add(sideMesh)
   // Two samples per terrain edge. Keep the shoreline on its original shared edge.
 
   baseDone()
@@ -623,7 +609,7 @@ async function buildLand(
             ? (gridHeight(a + 1, b) + gridHeight(a, b + 1)) * 0.5
             : (gridHeight(a, b) + gridHeight(a + (i % 2), b + (j % 2))) * 0.5
         let value = estimated || mask[k] ? base : (sampleMetres(i * 0.5, j * 0.5) - min) * metre * factor
-        zGrid[k] = base + Math.max(-0.045, Math.min(0.045, value - base))
+        zGrid[k] = Number.isFinite(value) ? base + Math.max(-0.045, Math.min(0.045, value - base)) : base
       }
     // A continuous coverage field gives the shoreline sub-cell detail. Smooth
     // elevations with water-only weights so a steep bank cannot pull water up.
@@ -1096,6 +1082,13 @@ async function buildLand(
         for (let y = 0; y < 2; y++)
           for (let x = 0; x < 2; x++) {
             let k = (2 * j + y) * cols + i * 2 + x
+            if (
+              !inside(
+                ((2 * i + x + 0.5) / (cols - 1) - 0.5) * mapWidth,
+                ((2 * j + y + 0.5) / (rows - 1) - 0.5) * mapDepth,
+              )
+            )
+              continue
             let shore = !color || coast[k] || coast[k + 1] || coast[k + cols] || coast[k + cols + 1]
             if (paving?.cells.has(k)) {
               paving.cut(k, color || 0x91ac64, extra, false, shore ? bankFace : null)
@@ -1168,7 +1161,7 @@ async function buildLand(
     hd.userData.hd = true
     hd.userData.habitatIds = habitatIds
     scene.add(hd)
-    ground.visible = false
+    hd.userData.surface = true
     hd.userData.lakeAt = (x, z) =>
       waterTypes[Math.floor((x / mapWidth + 0.5) * nx) + nx * Math.floor((z / mapDepth + 0.5) * nz)] === 1
     hd.userData.visibleWater = (x, z) => {
@@ -1187,6 +1180,7 @@ async function buildLand(
         Math.round((x / mapWidth + 0.5) * (cols - 1)) + cols * Math.round((z / mapDepth + 0.5) * (rows - 1))
       ] > 0.18
     hd.userData.sample = (x, z) => {
+      if (!inside(x, z)) return -Infinity
       let u = (x / mapWidth + 0.5) * (cols - 1),
         v = (z / mapDepth + 0.5) * (rows - 1)
       if (u < 0 || v < 0 || u >= cols - 1 || v >= rows - 1) return -Infinity
@@ -1282,6 +1276,7 @@ async function buildLand(
     return !nearFall(p) && !hd.userData.wetAt(p.x, p.z) && streetClear(p)
   }
   function streetClear(p) {
+    if (!inside(p.x, p.z)) return false
     let u = Math.floor((p.x / mapWidth + 0.5) * 1024),
       v = Math.floor((p.z / mapDepth + 0.5) * 1024)
     return !buffer[4 * (v * 1024 + u) + 3]
@@ -1367,6 +1362,7 @@ async function buildLand(
   paintCorridor(0.035, 2.25, 0.012)
   const cityBuffer = corridor.getImageData(0, 0, 1024, 1024).data
   function cityClear(p) {
+    if (!inside(p.x, p.z)) return false
     if (nearFall(p) || pits.at(p.x, p.z)) return false
     let u = Math.floor((p.x / mapWidth + 0.5) * 1024),
       v = Math.floor((p.z / mapDepth + 0.5) * 1024)
@@ -1516,13 +1512,12 @@ async function buildLand(
   }
   return {
     network,
-    extensionSource: local ? null : { tiles, sideMesh, metre },
     ink,
     waterTypes,
     waterAt,
     minWidth,
     hd,
-    ground,
+    ground: hd,
     buildMs,
     north,
     treeAt,

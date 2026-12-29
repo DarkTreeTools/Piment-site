@@ -14,16 +14,20 @@ function clip(points, axis, limit, sign) {
   return out
 }
 
-export function missingTiles(loops, frame, tiles) {
+export function missingTiles(loops, frame, tiles = new Map()) {
   const { cx, cy, tilesPerAxis: n, unit } = frame
+  return projectedTiles(loops, p => ({ x: p.x / unit + cx * n, z: p.z / unit + cy * n }), n, tiles)
+}
+
+export function projectedTiles(loops, project, n, tiles = new Map()) {
   const jobs = new Map()
   for (const loop of loops) {
-    const path = loop.map(p => ({ x: p.x / unit + cx * n, z: p.z / unit + cy * n }))
+    const path = loop.map(project)
     const xs = path.map(p => p.x),
       zs = path.map(p => p.z)
     const right = Math.ceil(Math.max(...xs)),
-      bottom = Math.min(n, Math.ceil(Math.max(...zs)))
-    const top = Math.max(0, Math.floor(Math.min(...zs)))
+      bottom = Math.min(n ?? Infinity, Math.ceil(Math.max(...zs)))
+    const top = Math.max(n ? 0 : -Infinity, Math.floor(Math.min(...zs)))
     for (let x = Math.floor(Math.min(...xs)); x < right; x++) {
       const strip = clip(clip(path, 'x', x, 1), 'x', x + 1, -1)
       for (let y = top; y < bottom; y++) {
@@ -36,7 +40,7 @@ export function missingTiles(loops, frame, tiles) {
           area += (a.x + b.x - 2 * x) * (b.z - a.z)
           a = b
         }
-        if (Math.abs(area) > 1e-12) jobs.set(key, [((x % n) + n) % n, y])
+        if (Math.abs(area) > 1e-12) jobs.set(key, [n ? ((x % n) + n) % n : x, y])
       }
     }
   }

@@ -65,8 +65,7 @@ function protectCamera() {
     ]) {
       const x = pos.x + dx * state.C.near,
         z = pos.z + dz * state.C.near
-      const sample = mesh.userData.hd ? mesh.userData.sample : mesh.userData.peripheralHeight
-      const y = sample ? (sample(x, z) ?? -Infinity) * reliefRatio : groundBelow(mesh, x, z)
+      const y = mesh.userData.hd ? mesh.userData.sample(x, z) * reliefRatio : groundBelow(mesh, x, z)
       floor = Math.max(floor, y)
     }
   }

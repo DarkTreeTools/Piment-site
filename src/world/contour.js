@@ -1,5 +1,5 @@
 // Dilater le parcours dans le plan de la carte, puis suivre le bord extérieur du masque.
-export function contour(tracks, land, span, percent) {
+export function outline(tracks, span, percent) {
   // Garder une bordure vide autour du trait, même au-delà de 50 % du grand axe.
   const size = Math.max(800, 420 + 8 * percent),
     scale = 400 / span,
@@ -56,14 +56,51 @@ export function contour(tracks, land, span, percent) {
       }
       x = (x / 9 - center) / scale
       z = (z / 9 - center) / scale
-      const u = Math.sign(x) * Math.min(Math.abs(x), land.w / 2 - 0.0001)
-      const v = Math.sign(z) * Math.min(Math.abs(z), land.d / 2 - 0.0001)
-      const outer = u !== x || v !== z
-      const y = outer && percent <= 60 ? land.extension?.height(x, z) : undefined
-      return { x, z, y: y ?? land.height(u, v), outside: outer && y == null }
+      return { x, z }
     })
     loop.push(loop[0])
     loops.push(loop)
   }
   return loops
+}
+
+export function contour(tracks, land, span, percent) {
+  const loops =
+    percent === 60 && land.frame.loops
+      ? land.frame.loops
+      : outline(land.frame.tracks || tracks, span, percent)
+  return loops.map(loop =>
+    loop.map(({ x, z }) => {
+      const u = Math.sign(x) * Math.min(Math.abs(x), land.w / 2 - 0.0001)
+      const v = Math.sign(z) * Math.min(Math.abs(z), land.d / 2 - 0.0001)
+      const y = land.hd?.userData.sample(u, v)
+      return {
+        x,
+        z,
+        y: Number.isFinite(y) ? y : land.height(u, v),
+        outside: u !== x || v !== z || (!!land.frame.loops && percent > 60),
+      }
+    }),
+  )
+}
+
+export function footprintMask(frame, nx, nz) {
+  if (!frame.loops) return () => true
+  const canvas = document.createElement('canvas')
+  canvas.width = nx
+  canvas.height = nz
+  const ctx = canvas.getContext('2d')
+  ctx.translate(nx / 2, nz / 2)
+  ctx.scale(nx / frame.mapWidth, nz / frame.mapDepth)
+  for (const loop of frame.loops) {
+    ctx.beginPath()
+    for (const p of loop) ctx.lineTo(p.x, p.z)
+    ctx.fill()
+  }
+  const pixels = ctx.getImageData(0, 0, nx, nz).data
+  return (x, z) => {
+    const i = Math.floor((x / frame.mapWidth + 0.5) * nx),
+      j = Math.floor((z / frame.mapDepth + 0.5) * nz)
+    return i >= 0 && j >= 0 && i < nx && j < nz && pixels[4 * (j * nx + i) + 3] >= 128
+  }
 }

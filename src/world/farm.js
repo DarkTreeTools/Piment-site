@@ -9,6 +9,7 @@ import { request } from '../services.js'
 import { Lerc, lercURL } from '../../lib/lerc.js'
 import { regionalManifest, regionalFile } from '../data.js'
 import { mercatorZ } from '../geo.js'
+import { projectedTiles } from './footprint.js'
 // Parcel coordinates in the same horizontal plane as the road mesh.
 function farmLandscape(scene, hd, w, d, nx, nz, cover, hints, clear, network, atlas, labels, faceStreet) {
   const plots = new Map(),
@@ -444,7 +445,7 @@ function farmLandscape(scene, hd, w, d, nx, nz, cover, hints, clear, network, at
 }
 
 // One classified image per relevant country, parallel to relief. No per-field requests.
-async function fieldAtlas(cx, cy, s, w, d, local, signal) {
+async function fieldAtlas(cx, cy, s, w, d, local, signal, loops) {
   const logIncident = incidentReporter()
   const X = x => 360 * (cx + x / s - 0.5),
     Y = z => (180 / Math.PI) * Math.atan(Math.sinh(2 * Math.PI * (0.5 - cy - z / s)))
@@ -538,10 +539,11 @@ async function fieldAtlas(cx, cy, s, w, d, local, signal) {
     jobs.push(raster(true).catch(error => logIncident('USDA', error)))
   if ((east - west) * (north - south) < 1.6 && typeof DecompressionStream !== 'undefined') {
     const available = new Set((await regionalManifest()).fieldKeys)
+    const selected = loops && projectedTiles(loops, p => ({ x: X(p.x) * 10, z: Y(p.z) * 10 }))
     for (let x = Math.floor(west * 10) - 1; x <= Math.floor(east * 10) + 1; x++)
       for (let y = Math.floor(south * 10) - 1; y <= Math.floor(north * 10) + 1; y++) {
         let key = x + ',' + y
-        if (available.has(key)) tiles.push([x, y, key])
+        if (available.has(key) && (!selected || selected.has(key))) tiles.push([x, y, key])
       }
   }
   // Download all tiles in parallel, then decode them in a fixed order (last key first, as before):

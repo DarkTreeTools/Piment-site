@@ -1,5 +1,5 @@
 import { state } from '../state.js'
-import { contour } from './contour.js'
+import { contour } from '../world/contour.js'
 import { T, V, PI, cos, sin, tau } from '../engine/math.js'
 import { updateHorizons } from '../engine/gtao.js'
 import { createRenderer } from '../engine/hdr.js'
@@ -109,13 +109,12 @@ function drawGuides(land, project) {
   if (guideCache?.land !== land || guideCache.key !== key) {
     $('clearValue').textContent = margin + ' %'
     $('fadeValue').textContent = width + ' %'
-    const info = land.extension
+    const selected = land.frame.selected
     $('fadeTotal').textContent =
-      'Bleu à ' +
-      (margin + width) +
-      ' % · ' +
-      (info ? 'Relief à 60 % (+' + info.count + ' tuiles)' : 'Terrain initial')
-    if (info?.failed) $('fadeTotal').textContent += ' · ' + info.failed + ' indisponibles'
+      'Bleu à ' + (margin + width) + ' % · ' + (selected ? 'Paysage à 60 %' : 'Terrain local')
+    $('fadeTotal').title = selected
+      ? selected.size + ' emplacements de tuiles pour le relief et la carte vectorielle'
+      : ''
     const lines = [margin, margin + width].map(percent =>
       contour(state.modelTracks, land, world.span, percent),
     )
