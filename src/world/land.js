@@ -20,6 +20,7 @@ import { riverInk, waterMaterial } from '../engine/water.js'
 import { groundMaterial } from '../engine/ground.js'
 import { identifyDecks } from './bridges.js'
 import { gradeRoads } from './roads.js'
+import { contactSize, terrainContacts, deckContacts, applyContacts } from './occlusion.js'
 import { roadEnvelope } from './bends.js'
 import { replaceShader } from '../shaders.js'
 
@@ -1139,23 +1140,8 @@ async function buildLand(
     g.computeVertexNormals()
     let mat = groundMaterial(interval * metre * factor, min / interval)
     mat.flatShading = true
-    // Opposing slopes cancel on planar hills. Share the contact texture.
-    const aoStart = performance.now(),
-      shade = (terrainShade = new Uint8Array(1024 * 1024))
-    for (let j = 0; j < 1024; j++) {
-      const row = Math.round(((j + 0.5) * (rows - 1)) / 1024)
-      if (row < 3 || row >= rows - 3) continue
-      for (let i = 0; i < 1024; i++) {
-        const col = Math.round(((i + 0.5) * (cols - 1)) / 1024),
-          k = row * cols + col
-        if (col < 3 || col >= cols - 3 || coverage[k] > 0.345) continue
-        const twice = 2 * zGrid[k]
-        const bowl =
-          Math.max(0, zGrid[k - 3] + zGrid[k + 3] - twice) +
-          Math.max(0, zGrid[k - 3 * cols] + zGrid[k + 3 * cols] - twice)
-        shade[j * 1024 + i] = Math.min(94, (bowl * (cols - 1) * 40) / mapWidth)
-      }
-    }
+    const aoStart = performance.now()
+    terrainShade = terrainContacts(zGrid, cols, rows, mapWidth, mapDepth, coverage)
     g.userData.valleyMs = performance.now() - aoStart
     g.setAttribute('soilFinish', new T.BufferAttribute(finish.subarray(0, 2 * num), 2, true))
     const baseSoil = mat.onBeforeCompile
@@ -1221,13 +1207,14 @@ async function buildLand(
     buildMs = performance.now() - started
   }
 
+  let water
   if (lake.length) {
     let pool = new T.BufferGeometry()
     pool.setAttribute('hydro', new T.Float32BufferAttribute(flow, 3))
     pool.setAttribute('position', new T.Float32BufferAttribute(lake, 3))
     pool.setAttribute('color', new T.Float32BufferAttribute(tones, 3))
     pool.computeVertexNormals()
-    let water = new T.Mesh(pool, waterMaterial(false, { ink, w: mapWidth, d: mapDepth }))
+    water = new T.Mesh(pool, waterMaterial(false, { ink, w: mapWidth, d: mapDepth }))
     water.userData.water = true
     water.userData.surface = true
     scene.add(water)
@@ -1450,7 +1437,7 @@ async function buildLand(
   // Contact footprints in map space. One byte per texel, shared by all biomes.
   function bakeContacts() {
     const start = performance.now(),
-      n = 1024,
+      n = contactSize,
       data = terrainShade,
       sx = n / mapWidth,
       sz = n / mapDepth
@@ -1492,38 +1479,16 @@ async function buildLand(
               B = (X * v + Z * u) / rz
             const t = 1 - (boxy ? Math.max(A * A, B * B) : A * A + B * B)
             if (t <= 0) continue
-            const id = j * n + h
+            const id = 2 * (j * n + h)
             const shade = Math.round(255 * t * t * (3 - 2 * t))
             data[id] = Math.max(data[id], shade)
           }
         count++
       }
     })
-    const tex = new T.DataTexture(data, n, n, T.RedFormat)
-    hd.geometry.addEventListener('dispose', () => tex.dispose())
-    tex.magFilter = T.LinearFilter
-    tex.minFilter = T.LinearMipmapLinearFilter
-    tex.generateMipmaps = true
-    tex.needsUpdate = true
-    const mat = hd.material[0] || hd.material,
-      compile = mat.onBeforeCompile
-    mat.onBeforeCompile = function (shader, renderer) {
-      compile.call(this, shader, renderer)
-      shader.uniforms.contactMap = { value: tex }
-      shader.uniforms.contactSpan = { value: new T.Vector2(mapWidth, mapDepth) }
-      shader.fragmentShader =
-        'uniform sampler2D contactMap;uniform vec2 contactSpan;\n' +
-        replaceShader(
-          shader.fragmentShader,
-          '#include <lights_fragment_end>',
-          `#include <lights_fragment_end>
- float contact=texture2D(contactMap,groundPos.xz/contactSpan+.5).r;
- vec3 visibilityGround=1.-vec3(.58,.53,.42)*contact;
- reflectedLight.directDiffuse*=visibilityGround;
- reflectedLight.indirectDiffuse*=visibilityGround;`,
-        )
-    }
-    hd.geometry.addEventListener('dispose', () => tex.dispose())
+    const decks = network?.decks ?? []
+    deckContacts(data, decks, mapWidth, mapDepth)
+    applyContacts(hd, decks.length ? water : null, data, mapWidth, mapDepth)
     hd.userData.contactStats = { count, ms: performance.now() - start }
   }
   const contactsDone = timing.begin('Ombres de contact')
