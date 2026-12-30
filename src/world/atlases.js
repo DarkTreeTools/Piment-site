@@ -189,7 +189,13 @@ async function northAtlas(cx, cy, s, w, d, minWidth, signal, loops) {
       }
       if (isLake) brush.fill('evenodd')
       else {
-        if (segments.length) reaches.push({ segments, q: +f.attributes.DIS_AV_CMS || 0, ...current })
+        if (segments.length) reaches.push({
+          id: Number(f.attributes.HYRIV_ID),
+          next: Number(f.attributes.NEXT_DOWN),
+          segments,
+          q: +f.attributes.DIS_AV_CMS || 0,
+          ...current,
+        })
         brush.lineWidth = Math.min(16, (Math.max(minWidth, width) * 1024) / span)
         brush.lineCap = brush.lineJoin = 'round'
         for (let [a, b, x, y] of segments) {

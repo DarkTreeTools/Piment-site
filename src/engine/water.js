@@ -4,6 +4,7 @@ import { state } from '../state.js'
 import { waveTime, waterWind } from './context.js'
 import { replaceShader } from '../shaders.js'
 import { gradedRenderers } from './hdr.js'
+import { riverDye } from './river-dye.js'
 
 function channelPotential(nx, nz, types, dir, field, speed, rates, reaches) {
   const start = performance.now(),
@@ -287,7 +288,7 @@ function riverInk(nx, nz, types, dir, rates, reaches = [], cover = []) {
       for (let j = 1; j < line.length; j++) {
         let [X, Y] = line[j],
           a = phase + (j * 0.23 * tau) / period
-        ctx.globalAlpha = Math.min(1, j / 5, (line.length - j) / 5)
+        ctx.globalAlpha = Math.min(1, j / 5, (line.length - j) / 5) * (.69 + .23 * cos(phase + j * .31))
         ctx.strokeStyle =
           'rgb(' +
           Math.round(128 + 125 * cos(a)) +
@@ -358,6 +359,7 @@ function riverInk(nx, nz, types, dir, rates, reaches = [], cover = []) {
   current.minFilter = current.magFilter = T.LinearFilter
   current.needsUpdate = true
   tex.userData.current = current
+  tex.userData.dye = riverDye(nx, nz, types, reaches, current)
   tex.userData.channels = diagnostics
   tex.addEventListener('dispose', () => current.dispose())
 
@@ -532,7 +534,7 @@ function waterMaterial(sea = false, waterData = null) {
  float calmPatch=(1.-riverMask)*(.24+.76*wash);
  vec2 tilt=slope*mix(vec2(.108,.075),vec2(.125),riverMask)*(1.-.36*calmPatch);
  vec3 waveUp=normalize(mat3(viewMatrix)*vec3(tilt.x,1.,tilt.y));
- vec2 inkOffset=tilt*mix(.044,.105,openWater);
+ vec2 inkOffset=tilt*mix(.062,.14,openWater)+warp*.009;
  vec3 rippleInk=waterEffect(xz+inkOffset,waterInfo,xz+inkOffset);
  diffuseColor.rgb+=mix(rippleInk,rippleInk*.48+vec3(.038,.066,.072)*waves.b,riverMask);
 
@@ -552,7 +554,7 @@ function waterMaterial(sea = false, waterData = null) {
  // jade, rocky and snow-fed channels towards a clearer glacial turquoise.
  float offshore=smoothstep(.035,.48,vColor.r);
  float cloudVeil=clamp(1.-waterSunlight,0.,1.);
- float tintKey=(flowSample.b*255.-128.)/127.*riverClass;
+ float tintKey=clamp((flowSample.b*255.-128.)*(1.5/127.),-1.,1.)*riverClass;
  vec3 basin=mix(vec3(.005,.048,.114),vec3(.009,.091,.145),wash);
  basin=mix(basin,vec3(.004,.033,.083),offshore*.78);
  basin=mix(basin,vec3(.009,.094,.074),max(-tintKey,0.));
@@ -566,25 +568,25 @@ function waterMaterial(sea = false, waterData = null) {
  float brush=smoothstep(-.85,.86,swirls.x*.61+swirls.y*.39);
  float shelfWidth=mix(.052,.144,wash)*mix(1.,.19,vColor.b)*(1.+.38*max(bed.y,0.));
  float shelf=1.-smoothstep(0.,shelfWidth,vColor.r);
- vec3 bottom=mix(vec3(.025,.135,.146),vec3(.087,.279,.225),brush);
+ vec3 bottom=mix(vec3(.025,.135,.146),vec3(.092,.318,.265),brush);
  vec3 weeds=mix(vec3(.016,.097,.074),vec3(.096,.153,.05),brush);
  bottom=mix(bottom,weeds,max(bed.x,0.)*(.54+.42*brush));
  bottom=mix(bottom,vec3(.082,.124,.142),max(-bed.x,0.));
  vec3 mud=mix(vec3(.072,.061,.038),vec3(.21,.129,.068),brush);
- vec3 sand=mix(vec3(.25,.151,.071),vec3(.48,.339,.184),brush);
+ vec3 sand=mix(vec3(.265,.162,.078),vec3(.51,.362,.197),brush);
  bottom=mix(bottom,mud,max(-bed.y,0.)*.86);
  bottom=mix(bottom,sand,max(bed.y,0.)*.91);
  vec3 pigment=mix(basin,bottom,shelf*(.59+.27*wash));
 
  // Suspended dye: a separate concentration field, independent of bed depth.
  // Existing advected normals lightly break up the wash without long streaks.
- float dyeLoad=flowSample.a*riverClass;
- float concentration=dyeLoad*clamp(.61+.32*swell.x+.24*swell.y,.44,.76);
- vec3 dyeColor=mix(vec3(.092,.093,.056),vec3(.214,.125,.058),dyeLoad);
+ float dyeLoad=min(1.,flowSample.a*1.5)*riverClass;
+ float concentration=dyeLoad*clamp(.78+.32*swell.x+.24*swell.y,.61,.91);
+ vec3 dyeColor=mix(vec3(.032,.152,.135),vec3(.25,.166,.067),dyeLoad);
  pigment=mix(pigment,dyeColor,concentration);
  pigment*=waterDay*(1.-.42*cloudVeil);
  outgoingLight*=mix(vec3(.46,.61,.7),vec3(.13,.22,.35),offshore);
- outgoingLight=mix(outgoingLight,pigment,.58+.18*offshore+.17*shelf-.06*riverClass);
+ outgoingLight=mix(outgoingLight,pigment,.58+.18*offshore+.17*shelf-.06*riverClass+.16*concentration);
  // Reflect the sky gradient in view space, using the existing wave normals.
  vec3 skyRay=reflect(-waterView,waveUp);
  float skyHeight=clamp(dot(skyRay,viewMatrix[1].xyz),0.,1.);

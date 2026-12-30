@@ -67,6 +67,7 @@ fpsToggle.onclick = () => {
 }
 document.addEventListener('visibilitychange', resetMeter)
 function renderMap() {
+  state.detailSpec?.land?.ink?.userData.dye?.update(waveTime.value)
   state.R.render(state.S, state.C)
   if (meter.hidden || document.hidden) return
   const stamp = document.timeline.currentTime
