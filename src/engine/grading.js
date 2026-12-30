@@ -161,26 +161,24 @@ export function createGrading() {
    float rise=-dot(incident,shoreUp);
    if(rise<=.001) return water;
    float lifted=rise+clamp(bend,-.32*rise,.32*rise);
-   vec3 ray=incident+2.*lifted*shoreUp;
    // Project the reflected ray once. Equal UV steps correspond to equal
    // changes in inverse depth, even at grazing angles.
    vec2 slope=2.*lifted*(focal*shoreUp.xy+(coord-.5)*shoreUp.z);
    float span=length(slope);
    if(span<.0001) return water;
    vec2 direction=slope/span;
-   float depthSlope=ray.z/span;
+   float depthSlope=(incident.z+2.*lifted*shoreUp.z)/span;
    // Keep the full sample budget between the water pixel and the horizon.
    float rangeScale=1./max(1.,-.30*depthSlope);
    float previous=0.;
    for(int i=0;i<14;i++){
      float n=float(i+1);
-     float travel=n*(.00075+.00145*n)*rangeScale;
+     // Concentrate the first samples near small shoreline features.
+     float travel=n*(.00035+.00145*n)*rangeScale;
      float divisor=1.+travel*depthSlope;
      if(divisor<=.001) break;
      vec2 uv=coord+direction*travel;
-     vec2 edge=min(uv,1.-uv);
-     float margin=min(edge.x,edge.y);
-     if(margin<=0.) break;
+     if(any(greaterThanEqual(abs(uv-.5),vec2(.5)))) break;
      float z=shoreZ(uv);
      if(z*divisor>origin.z && textureLod(image,uv,0.).a>.95){
        // Refine the shoreline without adding taps on open water.
@@ -194,15 +192,18 @@ export function createGrading() {
        }
        // Fade depth discontinuities instead of rejecting whole step intervals.
        float gap=(z*(1.+hi*depthSlope)-origin.z)/(-origin.z);
-       float tolerance=.012+abs(depthSlope)*.002;
-       float fade=(1.-smoothstep(tolerance,3.*tolerance,gap))*smoothstep(0.,.025,margin)
-         *(1.-smoothstep(.18,.29,hi))*smoothstep(.001,.006,hi);
+       // Base confidence on the refined hit, not the coarse step boundary.
+       vec2 edge=min(uv,1.-uv);
+       float tolerance=.012+abs(depthSlope)*(.0015+hi*.004);
+       float reach=hi/rangeScale;
+       float fade=(1.-smoothstep(tolerance,3.*tolerance,gap))*smoothstep(0.,.025,min(edge.x,edge.y))
+         *(1.-smoothstep(.11,.288,reach))*smoothstep(.0006,.003,hi);
        if(fade<=0.) break;
        vec4 land=textureLod(image,uv,0.);
        if(land.a<.95) break;
-       // One light horizontal filter at the depth buffer's pixel scale.
-       // Reject water samples to avoid a bright fringe around dark silhouettes.
-       vec2 tap=vec2(.85/float(textureSize(shoreDepth,0).x),0.);
+       // Tilt the existing three taps with the projected wave slope.
+       float spread=clamp(hi*12.,0.,1.);
+       vec2 tap=vec2(.62+.58*spread, bend*(12.+10.*spread))/vec2(textureSize(shoreDepth,0));
        vec4 leftTap=textureLod(image,uv-tap,0.);
        vec4 rightTap=textureLod(image,uv+tap,0.);
        vec3 softened=land.rgb;
@@ -211,7 +212,9 @@ export function createGrading() {
        // Let the water body show through reflected trees as the view steepens.
        float grazing=1.-clamp(rise,0.,1.);
        float mirror=.08+.84*grazing*grazing;
-       return mix(water,softened*.72,coverage*fade*mirror);
+       float luma=dot(softened,vec3(.2126,.7152,.0722));
+       vec3 tint=max(vec3(0.),softened*1.1-.1*luma)*vec3(.588,.612,.612);
+       return mix(water,tint,coverage*fade*mirror);
      }
      previous=travel;
    }

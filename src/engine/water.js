@@ -434,6 +434,7 @@ function waterMaterial(sea = false, waterData = null) {
     vertexColors: !sea,
   })
   if (gradedRenderers.has(state.R)) mat.defines.WATER_HDR_MASK = 1
+  mat.defines.WATER_CLOUD_LIGHT = 1
   mat.onBeforeCompile = s => {
     s.uniforms.rapidMask = { value: waterData?.ink?.userData.foam || null }
     s.uniforms.currentMap = { value: waterData?.ink?.userData.current || null }
@@ -468,6 +469,7 @@ function waterMaterial(sea = false, waterData = null) {
  diffuseColor.rgb=mix(vec3(.034,.235,.323),vec3(.054,.253,.268),riverClass);
  #endif
  vec3 waterView=normalize(vViewPosition);
+ float waterSunlight=1.;
  // Crossfade two advected normals so bends never stretch the pattern indefinitely.
  vec2 streamUV=lakePos.xz*riverUV.xy+riverUV.zw;
  vec2 velocity=(texture2D(currentMap,streamUV).rg*255.-128.)/105.;
@@ -499,7 +501,10 @@ function waterMaterial(sea = false, waterData = null) {
  vec2 slope=mix(waves.rg-.502,swell,mix(.12,.79,openWater));
  vec2 axis=velocity/max(length(velocity),.001);
  slope-=.63*riverMask*axis*dot(slope,axis);
- vec2 tilt=slope*mix(vec2(.108,.075),vec2(.125),riverMask);
+ // Broad, stable washes of calm and rippled water from the existing UV warp.
+ float wash=smoothstep(-.18,.19,warp.x+.65*warp.y);
+ float calmPatch=(1.-riverMask)*(.24+.76*wash);
+ vec2 tilt=slope*mix(vec2(.108,.075),vec2(.125),riverMask)*(1.-.36*calmPatch);
  vec3 waveUp=normalize(mat3(viewMatrix)*vec3(tilt.x,1.,tilt.y));
  vec2 inkOffset=tilt*mix(.044,.105,openWater);
  vec3 rippleInk=waterEffect(xz+inkOffset,waterInfo,xz+inkOffset);
@@ -517,15 +522,23 @@ function waterMaterial(sea = false, waterData = null) {
  // Reserve the direct highlight for the narrower solar lobe below.
  outgoingLight=max(vec3(0.),outgoingLight-.88*reflectedLight.directSpecular);
  #ifdef USE_COLOR
- float bank=max(0.,vColor.g-1.);
- float shallows=1.-smoothstep(0.,.33333,bank);
- float offshore=smoothstep(.085,.65,vColor.r);
- // Relative optical path from the mapped shore, not bathymetry.
- vec3 deepTint=mix(vec3(.005,.038,.087),vec3(.009,.061,.082),riverClass);
- vec3 attenuation=mix(vec3(1.65,1.32,.82),vec3(1.35,1.08,.84),riverClass);
- outgoingLight*=exp(-attenuation*offshore);
- outgoingLight=mix(outgoingLight,deepTint*waterDay,.32+.42*offshore);
- outgoingLight+=vec3(.062,.115,.066)*shallows*waterDay;
+ // Optical depth is an artistic proxy, not measured bathymetry. Vary the
+ // shelf width along the bank to avoid a continuous turquoise outline.
+ float shelfWidth=mix(.022,.135,wash)*mix(1.,.52,riverClass);
+ float shelf=1.-smoothstep(.0,shelfWidth,vColor.r);
+ float bankEdge=1.-smoothstep(0.,.28,vColor.g-1.);
+ float offshore=smoothstep(.035,.48,vColor.r);
+ float cloudVeil=clamp(1.-waterSunlight,0.,1.);
+ vec3 basin=mix(vec3(.005,.053,.123),vec3(.009,.11,.154),wash);
+ basin=mix(basin,vec3(.004,.033,.083),offshore*.78);
+ basin=mix(basin,vec3(.009,.081,.098),riverClass*.48);
+ vec3 jade=mix(vec3(.021,.143,.151),vec3(.076,.29,.238),wash);
+ vec3 pigment=mix(basin,jade,shelf*(.25+.62*wash));
+ pigment+=vec3(.08,.063,.028)*bankEdge*wash*waterSunlight;
+ pigment*=waterDay*(1.-.42*cloudVeil);
+ // Preserve direct lighting, local shadows and the fine lines of current.
+ outgoingLight*=mix(vec3(.46,.61,.7),vec3(.13,.22,.35),offshore);
+ outgoingLight=mix(outgoingLight,pigment,mix(.58,.76,offshore)-.16*riverClass);
  // Reflect the sky gradient in view space, using the existing wave normals.
  vec3 skyRay=reflect(-waterView,waveUp);
  float skyHeight=clamp(dot(skyRay,viewMatrix[1].xyz),0.,1.);
@@ -534,13 +547,19 @@ function waterMaterial(sea = false, waterData = null) {
  float clearDay=smoothstep(.04,.36,waterSun.y);
  vec3 horizonLight=mix(waterHorizon,vec3(.68,1.04,1.89),.65*clearDay);
  vec3 upperLight=mix(waterZenith,vec3(.05,.22,.88),.82*clearDay);
- vec3 skyReturn=mix(horizonLight,upperLight,smoothstep(.015,.32,skyHeight));
- skyReturn*=.85+.35*waterSunFacing*waterSunFacing;
+ // Peach near the low sun, cool pearl beneath passing cloud shadows.
+ float duskBand=smoothstep(-.105,.015,waterSun.y)*(1.-smoothstep(.06,.4,waterSun.y));
+ float facing2=waterSunFacing*waterSunFacing;
+ vec3 pearl=mix(horizonLight,vec3(1.14,.73,.54),duskBand*(.28+.59*facing2));
+ vec3 skyReturn=mix(pearl,upperLight,smoothstep(.025,.39,skyHeight));
+ skyReturn*=.84+.34*facing2;
+ vec3 silver=vec3(.72,.83,.89)*dot(skyReturn,vec3(.2126,.7152,.0722));
+ skyReturn=mix(skyReturn,silver,.75*cloudVeil);
  // Schlick for air/water, with a small mid-angle lift for the miniature.
  float waterEdge=1.-clamp(abs(dot(waterView,waveUp)),0.,1.);
  float edge2=waterEdge*waterEdge;
  float fres=.02+.98*edge2*edge2*waterEdge;
- fres+=.14*edge2*(1.-fres);
+ fres+=(.14+.09*calmPatch+.09*duskBand*facing2)*edge2*(1.-fres);
  outgoingLight=mix(outgoingLight,skyReturn,fres*mix(1.,.91,riverClass));
  float oblique=smoothstep(.10,.38,skyHeight)*(1.-smoothstep(.65,.95,skyHeight));
  outgoingLight*=1.-oblique*mix(.10,.22,offshore);
@@ -551,7 +570,7 @@ function waterMaterial(sea = false, waterData = null) {
  vec3 reflectedSun=reflect(-directionalLights[0].direction,waterUp);
  float alignment=clamp(dot(waterView,reflectedSun),0.,1.);
  float glint=.032*pow(alignment,240.)+.92*pow(alignment,2200.);
- outgoingLight+=directionalLights[0].color*glint;
+ outgoingLight+=directionalLights[0].color*glint*waterSunlight;
  #endif
  #ifdef USE_COLOR
  float rapidStrength=texture2D(rapidMask,streamUV).r;
@@ -568,6 +587,10 @@ function waterMaterial(sea = false, waterData = null) {
  #ifdef WATER_HDR_MASK
  // Carry the change in reflection elevation in the HDR water mask.
  float bend=dot(waterView,waveUp-viewMatrix[1].xyz);
+ #ifdef USE_COLOR
+ // Keep silhouettes anchored at the bank. Shore distance is in kilometres.
+ bend*=mix(.42,1.28,smoothstep(0.,.095,vColor.r));
+ #endif
  gl_FragColor.a=-4.+clamp(bend*12.,-.44,.44);
  #endif`,
       )

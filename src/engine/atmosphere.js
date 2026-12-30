@@ -106,6 +106,9 @@ function prepareMist(scene) {
    float elevationFade=1.-smoothstep(.15,.85,(surfaceWorld.y-shade.g*shadowPlane.y)/shadowPlane.z);
    float sunThrough=1.-cloudAmount*shadowPlane.w*shade.r*elevationFade;
    sunThrough*=1.-cloudAmount*highShadow*shade.b;
+   #ifdef WATER_CLOUD_LIGHT
+   waterSunlight=sunThrough;
+   #endif
    reflectedLight.directDiffuse*=sunThrough;
    reflectedLight.directSpecular*=sunThrough;
  }`,
