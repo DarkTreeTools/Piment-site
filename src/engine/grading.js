@@ -200,10 +200,18 @@ export function createGrading() {
        if(fade<=0.) break;
        vec4 land=textureLod(image,uv,0.);
        if(land.a<.95) break;
+       // One light horizontal filter at the depth buffer's pixel scale.
+       // Reject water samples to avoid a bright fringe around dark silhouettes.
+       vec2 tap=vec2(.85/float(textureSize(shoreDepth,0).x),0.);
+       vec4 leftTap=textureLod(image,uv-tap,0.);
+       vec4 rightTap=textureLod(image,uv+tap,0.);
+       vec3 softened=land.rgb;
+       if(leftTap.a>.95) softened+=.22*(leftTap.rgb-land.rgb);
+       if(rightTap.a>.95) softened+=.22*(rightTap.rgb-land.rgb);
        // Let the water body show through reflected trees as the view steepens.
        float grazing=1.-clamp(rise,0.,1.);
        float mirror=.08+.84*grazing*grazing;
-       return mix(water,land.rgb*.72,coverage*fade*mirror);
+       return mix(water,softened*.72,coverage*fade*mirror);
      }
      previous=travel;
    }
@@ -216,7 +224,7 @@ export function createGrading() {
     if(shoreDepthReady>0.){
       bool fullWater=source.a<-3.5;
       float coverage=fullWater?1.:clamp((1.-source.a)*.2,0.,1.);
-      float bend=fullWater?(source.a+4.)/12.:0.;
+      float bend=fullWater?(source.a+4.)/8.:0.;
       source.rgb=reflectShore(source.rgb,coverage,bend);
     }
     source.a=1.;

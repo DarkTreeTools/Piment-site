@@ -272,10 +272,18 @@ function riverInk(nx, nz, types, dir, rates, reaches = []) {
         }
       }
       if (line.length < 9) continue
+      // Estimate the channel width across the streamline once per stroke.
+      let width = 1
+      for (const sign of [-1, 1]) {
+        for (let step = 1; step <= 8; step++) {
+          if (types[cell(x - sign * step * v, y + sign * step * u)] !== 2) break
+          width++
+        }
+      }
+      const breadth = T.MathUtils.smoothstep(width, 1, 10)
       let phase = rand() * tau,
-        speed = 1,
         period = (5.6 + rand() * 2.2) * speedMap[i]
-      ctx.lineWidth = 0.115 + rand() * 0.063
+      ctx.lineWidth = (0.115 + rand() * 0.063) * (0.72 + 0.85 * breadth)
       for (let j = 1; j < line.length; j++) {
         let [X, Y] = line[j],
           a = phase + (j * 0.23 * tau) / period
@@ -286,7 +294,7 @@ function riverInk(nx, nz, types, dir, rates, reaches = []) {
           ',' +
           Math.round(128 + 125 * sin(a)) +
           ',' +
-          (speed ? 255 : 0) +
+          Math.round(255 * breadth) +
           ')'
         ctx.beginPath()
         ctx.moveTo(...line[j - 1])
@@ -357,7 +365,8 @@ vec3 waterEffect(vec2 p,vec3 info,vec2 world){
  vec2 phase=ink.rg*2.-1.;
  float t=waveTime*1.32;
  float crest=dot(phase,vec2(cos(t),sin(t)));
- float lines=smoothstep(.02,.46,crest)*ink.a;
+ // Vary the visible crest length without changing the current speed.
+ float lines=smoothstep(.02,.46,crest+mix(-.28,.12,ink.b))*ink.a;
  vec3 current=vec3(-.018,.004,.062)+vec3(.25,.37,.41)*lines;
  return mix(info.x<.5?ripples(p*.82)*.86:vec3(0.),current,river);
 }
@@ -492,7 +501,8 @@ function waterMaterial(sea = false, waterData = null) {
  slope-=.63*riverMask*axis*dot(slope,axis);
  vec2 tilt=slope*mix(vec2(.108,.075),vec2(.125),riverMask);
  vec3 waveUp=normalize(mat3(viewMatrix)*vec3(tilt.x,1.,tilt.y));
- vec3 rippleInk=waterEffect(lakePos.xz,waterInfo,lakePos.xz);
+ vec2 inkOffset=tilt*mix(.044,.105,openWater);
+ vec3 rippleInk=waterEffect(xz+inkOffset,waterInfo,xz+inkOffset);
  diffuseColor.rgb+=mix(rippleInk,rippleInk*.48+vec3(.038,.066,.072)*waves.b,riverMask);
 
  
