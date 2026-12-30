@@ -287,15 +287,18 @@ nav summary {
 #reliefChoices b {
   margin-right: auto;
 }
+#hydroToggle,
 #fpsToggle,
 #cloudToggle,
 #aoToggle {
   margin: 3px 9px;
   width: calc(100% - 18px);
 }
+#hydroToggle[hidden],
 #aoToggle[hidden] {
   display: none;
 }
+#hydroToggle,
 #fpsToggle,
 #cloudToggle,
 #aoToggle,
@@ -305,6 +308,7 @@ nav summary {
   padding: 6px 12px;
   font-size: 14px;
 }
+#hydroToggle[aria-pressed='true'],
 #fpsToggle[aria-pressed='true'],
 #cloudToggle[aria-pressed='true'],
 #aoToggle[aria-pressed='true'],
@@ -312,6 +316,7 @@ nav summary {
   background: #165b50;
   color: white;
 }
+#hydroToggle:hover,
 #fpsToggle:hover,
 #cloudToggle:hover,
 #aoToggle:hover,

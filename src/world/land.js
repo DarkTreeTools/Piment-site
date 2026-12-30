@@ -18,6 +18,7 @@ import { computeFrame, expandFrame, loadTerrainTiles } from './terrain-tiles.js'
 import { footprintMask } from './contour.js'
 import { naturalProfiles, propNoise } from './town.js'
 import { riverInk, waterMaterial } from '../engine/water.js'
+import { resolveChannels } from './hydrology.js'
 import { groundMaterial } from '../engine/ground.js'
 import { indexSurface } from '../engine/surface-bvh.js'
 import { installSectors } from '../engine/sectors.js'
@@ -521,6 +522,7 @@ async function buildLand(
         wetQueue.push(q)
       }
   }
+  resolveChannels(waterTypes, nx, nz)
   const waterDone = timing.begin('Ajustement des plans d’eau')
   fitWater(nx, nz, coverMap, heights)
   waterDone()
@@ -802,7 +804,28 @@ async function buildLand(
         }
       }
     }
-    for (let k = 0; k < N; k++) mask[k] = coverage[k] > 0.8 ? 1 : 0
+    // A narrow bend may connect on the detailed shore grid only. Resolve
+    // missing labels from connected wet samples without crossing a bank.
+    const unresolved = k => waterId[k] < 0 || waterTypes[waterId[k]] === 3
+    const pending = []
+    for (let k = 0; k < N; k++) {
+      mask[k] = coverage[k] > 0.8 ? 1 : 0
+      if (coverage[k] <= .345 || !unresolved(k)) continue
+      for (const j of [k-1,k+1,k-cols,k+cols]) {
+        if (coverage[j] > .345 && Math.abs(k%cols-j%cols)<=1 && !unresolved(j)) {
+          pending.push(j)
+          break
+        }
+      }
+    }
+    for (const k of pending) {
+      for (const j of [k-1,k+1,k-cols,k+cols]) {
+        if (coverage[j] > .345 && Math.abs(k%cols-j%cols)<=1 && unresolved(j)) {
+          waterId[j] = waterId[k]
+          pending.push(j)
+        }
+      }
+    }
     pits.carve(zGrid, cols, rows, coverage, metre, factor)
     const baseGrade = blur(zGrid, 2),
       originalLevel = level.slice()

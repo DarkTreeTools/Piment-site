@@ -195,6 +195,14 @@ function setRelief(value) {
   state.R.shadowMap.needsUpdate = true
 }
 const aoToggle = $('aoToggle')
+const hydroToggle = $('hydroToggle')
+const hydroDebug = state.S.userData.hydroDebug = { value: false }
+hydroToggle.onclick = () => {
+  hydroDebug.value = !hydroDebug.value
+  hydroToggle.setAttribute('aria-pressed', String(hydroDebug.value))
+  hydroToggle.textContent = hydroDebug.value ? '🟢 Rivière · 🔴 Lac' : 'Hydro · diagnostic'
+  draw()
+}
 const guides = $('fadeGuides')
 let guideCache
 guides.ontoggle = guides.oninput = () => draw()
@@ -457,6 +465,7 @@ function draw() {
   state.C.fov = fieldOfView(state.zoom)
 
   aoToggle.hidden = !state.detailSpec?.land
+  hydroToggle.hidden = aoToggle.hidden
   motion.hidden = guides.hidden = aoToggle.hidden
   const margin = +$('clearRadius').value
   $('fadeWidth').max = Math.min(20, 60 - margin)
