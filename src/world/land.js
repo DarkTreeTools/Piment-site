@@ -19,6 +19,7 @@ import { footprintMask } from './contour.js'
 import { naturalProfiles, propNoise } from './town.js'
 import { riverInk, waterMaterial } from '../engine/water.js'
 import { resolveChannels } from './hydrology.js'
+import { paintShoals, shelfRange } from './shoals.js'
 import { groundMaterial } from '../engine/ground.js'
 import { indexSurface } from '../engine/surface-bvh.js'
 import { installSectors } from '../engine/sectors.js'
@@ -959,7 +960,7 @@ async function buildLand(
     const plants = [0, 0, 38, 58, -100, 45, 82, 100, 5, -8, -88, 0, -48, -70, 85, 64, 76]
     const earth = [0, 0, 25, 8, 0, -95, -65, -42, -100, 100, 8, 0, 0, 0, -12, -20, -16]
     for (let k = 0; k < N; k++) {
-      if (offshore[k] > 210 || (!offshore[k] && !coverage[k])) continue
+      if (offshore[k] > shelfRange || (!offshore[k] && !coverage[k])) continue
       const q = shoreSource[k]
       if (!offshore[q] && !green[q] && !substrate[q]) {
         const x = (q % cols) / 2, z = Math.floor(q / cols) / 2
@@ -983,6 +984,10 @@ async function buildLand(
       substrate[k] = substrate[q]
       steepness[k] = steepness[q]
     }
+    // The nearest-bank indices are no longer needed. Reuse their storage.
+    const bedTint = new Uint8Array(shoreSource.buffer, N, N)
+    const shoals = paintShoals(cols, rows, stepX, stepZ, offshore, steepness, substrate,
+      waterId, waterTypes, ink?.image.data, new Uint8Array(shoreSource.buffer, 0, N), bedTint)
     const shoreIndices = []
     function bankVertex(p) {
       let u = Math.max(0, Math.min(cols - 1, (p.x / mapWidth + 0.5) * (cols - 1))),
@@ -1019,7 +1024,8 @@ async function buildLand(
       }
       return {
         x: p.x, z: p.z, y: p.y, h, dist, id,
-        seaM: at(offshore), green: at(green), substrate: at(substrate), steepness: at(steepness),
+        seaM: at(offshore), green: at(green), substrate: at(substrate), shelf: at(shoals),
+        tint: at(bedTint),
       }
     }
     function bankFace(poly, color) {
@@ -1041,7 +1047,9 @@ async function buildLand(
               dist: threshold,
               green: mix('green'),
               substrate: mix('substrate'),
-              steepness: mix('steepness'),
+              shelf: mix('shelf'),
+              tint: mix('tint'),
+              seaM: mix('seaM'),
               id: a.id >= 0 ? a.id : b.id,
             }
             dry.push(q)
@@ -1060,7 +1068,7 @@ async function buildLand(
             for (let p of [wet[0], wet[i - 1], wet[i]]) {
               lake.push(p.x, p.h, p.z)
               // Reuse the existing colour buffer to interpolate the bank field.
-              tones.push((p.seaM || 0) / 1000, 1 + Math.max(0, p.dist), p.steepness / 255)
+              tones.push(p.seaM / 1000, p.tint / 255, p.shelf / 255)
               flow.push(waterTypes[id], p.green * .01, p.substrate * .01)
             }
       }

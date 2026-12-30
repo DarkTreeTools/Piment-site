@@ -481,31 +481,32 @@ function waterMaterial(sea = false, waterData = null) {
  #ifdef USE_COLOR
  // Deep water. Broad channels retain indigo, forest streams lean towards
  // jade, rocky and snow-fed channels towards a clearer glacial turquoise.
- float offshore=smoothstep(.035,.48,vColor.r);
+ float offshore=max(smoothstep(.035,.48,vColor.r),.84*(1.-vColor.b));
  float cloudVeil=clamp(1.-waterSunlight,0.,1.);
  float tintKey=clamp((flowSample.b*255.-128.)*(1.5/127.),-1.,1.)*riverClass;
  vec3 basin=mix(vec3(.005,.048,.114),vec3(.009,.091,.145),wash);
- basin=mix(basin,vec3(.004,.033,.083),offshore*.78);
+ basin=mix(basin,mix(vec3(.003,.032,.068),vec3(.005,.085,.109),wash),offshore*.78);
  basin=mix(basin,vec3(.009,.094,.074),max(-tintKey,0.));
  basin=mix(basin,vec3(.025,.159,.186),max(tintKey,0.));
 
  // Shallows. Fixed washes in map space, with only a small refractive shift.
- // The shelf follows real bank steepness, independently of current speed.
+ // Blue carries precomputed bottom visibility. Keep the wash fixed while
+ // the surface refracts it and suspended pigment flows over it.
  vec2 bed=waterInfo.yz;
- vec2 under=xz+warp*1.32+tilt*.16;
- vec2 swirls=sin(mat2(5.7,-3.9,3.2,6.7)*under+warp.yx*4.);
- float brush=smoothstep(-.85,.86,swirls.x*.61+swirls.y*.39);
- float shelfWidth=mix(.052,.144,wash)*mix(1.,.19,vColor.b)*(1.+.38*max(bed.y,0.));
- float shelf=1.-smoothstep(0.,shelfWidth,vColor.r);
- vec3 bottom=mix(vec3(.025,.135,.146),vec3(.092,.318,.265),brush);
- vec3 weeds=mix(vec3(.016,.097,.074),vec3(.096,.153,.05),brush);
- bottom=mix(bottom,weeds,max(bed.x,0.)*(.54+.42*brush));
- bottom=mix(bottom,vec3(.082,.124,.142),max(-bed.x,0.));
- vec3 mud=mix(vec3(.072,.061,.038),vec3(.21,.129,.068),brush);
- vec3 sand=mix(vec3(.265,.162,.078),vec3(.51,.362,.197),brush);
- bottom=mix(bottom,mud,max(-bed.y,0.)*.86);
- bottom=mix(bottom,sand,max(bed.y,0.)*.91);
- vec3 pigment=mix(basin,bottom,shelf*(.59+.27*wash));
+ vec2 under=xz+warp*.65+tilt*.055;
+ float stain=vColor.g-.5;
+ vec2 swirls=sin(mat2(16.7,-8.9,7.2,19.7)*under+warp.yx*4.+stain*5.);
+ float brush=smoothstep(-.73,.73,swirls.x*.34+swirls.y*.19+stain*1.52);
+ float shelf=smoothstep(.025,.99,vColor.b+(.32*brush-.16)*vColor.b);
+ vec3 bottom=mix(vec3(.004,.103,.072),vec3(.028,.362,.269),brush);
+ float grass=smoothstep(.42,1.,.54*bed.x+.54*shelf+.42*(1.-brush)-.31*stain);
+ vec3 weeds=mix(vec3(.009,.062,.047),vec3(.107,.165,.048),wash);
+ bottom=mix(bottom,weeds,grass);
+ bottom=mix(bottom,vec3(.064,.114,.124),max(-bed.x,0.));
+ bottom=mix(bottom,vec3(.115,.092,.046),max(-bed.y,0.)*.62);
+ float bar=smoothstep(.84,1.29,.46*bed.y+.54*shelf+.49*brush+.23*wash+.24*stain);
+ bottom=mix(bottom,vec3(.39,.285,.136),bar*.82);
+ vec3 pigment=mix(basin,bottom,shelf*(.73+.22*wash));
 
  // Suspended dye: a separate concentration field, independent of bed depth.
  // Existing advected normals lightly break up the wash without long streaks.
@@ -514,7 +515,7 @@ function waterMaterial(sea = false, waterData = null) {
  vec3 dyeColor=mix(vec3(.032,.152,.135),vec3(.25,.166,.067),dyeLoad);
  pigment=mix(pigment,dyeColor,concentration);
  pigment*=waterDay*(1.-.42*cloudVeil);
- outgoingLight*=mix(vec3(.46,.61,.7),vec3(.13,.22,.35),offshore);
+ outgoingLight*=mix(vec3(.39,.54,.48),vec3(.13,.22,.31),offshore);
  outgoingLight=mix(outgoingLight,pigment,.58+.18*offshore+.17*shelf-.06*riverClass+.16*concentration);
  // Reflect the sky gradient in view space, using the existing wave normals.
  vec3 skyRay=reflect(-waterView,waveUp);
