@@ -251,6 +251,7 @@ $('reliefChoices').onclick = e => {
 }
 function setRoadScale(unit, land, valid, lo, vertical) {
   pendingZoom = null
+  projectedPoints.length = 0
   guideCache = null
   if (state.detailSpec?.land !== land) state.detailSpec?.land?.ink?.dispose()
   state.detailSpec = { unit, land, valid, lo, vertical }
@@ -285,13 +286,21 @@ state.pitch = initialPitch
 state.tracks = []
 let drag = null
 let frame = 0
-let screenPaths = []
+const screenPaths = [],
+  projectedPoints = []
 state.activePoint = null
-// Resample by horizontal distance so pauses and dense GPX clusters have equal weight.
+// La caméra ne change pas le segment le plus proche. Relire ses hauteurs
+// pour suivre les ajustements de tablier quand le relief change.
+const nearestSegments = new WeakMap()
 function mapPoint(p) {
   if (!p || !state.custom) return p
+  const hit = nearestSegments.get(p)
+  if (hit && hit.tracks === state.modelTracks && hit.x === p.x && hit.z === p.z)
+    return hit.a.clone().lerp(hit.b, hit.t)
   let best = Infinity,
-    out = p
+    start,
+    end,
+    fraction
   for (let path of state.modelTracks)
     for (let i = 1; i < path.length; i++) {
       const a = path[i - 1],
@@ -302,10 +311,14 @@ function mapPoint(p) {
       const r = (a.x + t * x - p.x) ** 2 + (a.z + t * z - p.z) ** 2
       if (r < best) {
         best = r
-        out = a.clone().lerp(b, t)
+        start = a
+        end = b
+        fraction = t
       }
     }
-  return out
+  if (!start) return p
+  nearestSegments.set(p, { tracks: state.modelTracks, x: p.x, z: p.z, a: start, b: end, t: fraction })
+  return start.clone().lerp(end, fraction)
 }
 
 state.modelTracks = state.tracks
@@ -468,30 +481,43 @@ function draw() {
   updateSectors(state.detailSpec?.land, state.C, state.R.shadowMap.needsUpdate)
   const proj = new T.Matrix4().multiplyMatrices(state.C.projectionMatrix, state.C.matrixWorldInverse),
     v = new V()
-  function project(p) {
+  function projectIntoView(p) {
     v.set(p.x, p.y * reliefRatio, p.z).applyMatrix4(proj)
-    return [((v.x + 1) * w) / 2, ((1 - v.y) * h) / 2]
+    v.x = ((v.x + 1) * w) / 2
+    v.y = ((1 - v.y) * h) / 2
+    return v
+  }
+  function project(p) {
+    projectIntoView(p)
+    return [v.x, v.y]
   }
   pen.clearRect(0, 0, w, h)
   pen.lineJoin = 'round'
   pen.lineCap = 'round'
   pen.beginPath()
-  screenPaths = []
+  screenPaths.length = 0
+  let used = 0
   for (let track of state.modelTracks) {
     let arr = [],
       px,
       py
     for (let j = 0; j < track.length; j++) {
       let p = track[j],
-        [x, y] = project(p)
+        { x, y } = projectIntoView(p)
       if (v.z < -1 || v.z > 1) {
         if (arr.length > 1) screenPaths.push(arr)
-        arr = []
+        if (arr.length) arr = []
         px = py = undefined
         continue
       }
       if (j && j < track.length - 1 && (x - px) ** 2 + (y - py) ** 2 < 0.2) continue
-      arr.push({ x, y, p, z: v.z })
+      const point = (projectedPoints[used++] ??= {})
+      point.x = x
+      point.y = y
+      point.p = p
+      point.z = v.z
+      point.split = 0
+      arr.push(point)
       px = x
       py = y
     }

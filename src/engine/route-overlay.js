@@ -83,6 +83,9 @@ pavement.frustumCulled = false
 pavement.userData.routeOverlay = true
 pavement.renderOrder = 10000
 let prevTracks = null
+const left = new T.Vector2(),
+  right = new T.Vector2(),
+  nextNormal = new T.Vector2()
 function updateRoad(viewportWidth, viewportHeight, viewSpan, screenPaths) {
   if (!pavement.parent) {
     if (state.R.toneMapping === T.AgXToneMapping) roadMat.defines.HDR_ROUTE = 1
@@ -130,19 +133,19 @@ function updateRoad(viewportWidth, viewportHeight, viewSpan, screenPaths) {
     }
     let run = 0
     let closed = arr.length > 2 && arr[0].p.distanceTo(arr.at(-1).p) < 0.001
-    function join(i) {
+    function join(i, u) {
       let p = arr[i],
         a = arr[i - 1] || (closed ? arr.at(-2) : p),
-        b = arr[i + 1] || (closed ? arr[1] : p),
-        u = new T.Vector2(p.y - a.y, a.x - p.x).normalize(),
-        v = new T.Vector2(b.y - p.y, p.x - b.x).normalize()
+        b = arr[i + 1] || (closed ? arr[1] : p)
+      u.set(p.y - a.y, a.x - p.x).normalize()
+      const v = nextNormal.set(b.y - p.y, p.x - b.x).normalize()
       if (!u.lengthSq()) u.copy(v)
       if (!v.lengthSq()) v.copy(u)
-      return u
-        .add(v)
+      u.add(v)
         .normalize()
         .multiplyScalar(-1 / Math.max(0.5, u.dot(v)))
     }
+    let lastEnd = -1
     for (let j = 1; j < arr.length; j++) {
       let a = arr[j - 1],
         b = arr[j],
@@ -154,9 +157,12 @@ function updateRoad(viewportWidth, viewportHeight, viewSpan, screenPaths) {
         Math.max(a.y, b.y) > -8 &&
         Math.min(a.y, b.y) < viewportHeight + 8
       ) {
-        let l = join(j - 1),
-          r = join(j)
-        roadGeo.attributes.joints.setXYZW(n, l.x, l.y, r.x, r.y)
+        // Deux segments visibles consécutifs partagent la même jonction.
+        if (lastEnd === j - 1) left.copy(right)
+        else join(j - 1, left)
+        join(j, right)
+        lastEnd = j
+        roadGeo.attributes.joints.setXYZW(n, left.x, left.y, right.x, right.y)
         ends.setXYZW(n, a.x, a.y, b.x, b.y)
         meta.setXYZ(n, a.z, b.z, run % 108)
         roadGeo.attributes.splitPx.setXY(n, a.split || 0, b.split || 0)
@@ -166,9 +172,15 @@ function updateRoad(viewportWidth, viewportHeight, viewSpan, screenPaths) {
       run += len
     }
   }
-  roadGeo.attributes.splitPx.needsUpdate = roadGeo.attributes.traceMode.needsUpdate = true
   roadGeo.instanceCount = n
-  roadGeo.attributes.joints.needsUpdate = ends.needsUpdate = meta.needsUpdate = true
+  // Seul le préfixe visible des buffers alloués pour tout le parcours est dessiné.
+  if (n)
+    for (const attr of Object.values(roadGeo.attributes)) {
+      if (!attr.isInstancedBufferAttribute) continue
+      attr.clearUpdateRanges()
+      attr.addUpdateRange(0, n * attr.itemSize)
+      attr.needsUpdate = true
+    }
   roadMat.uniforms.viewport.value.set(viewportWidth, viewportHeight)
   roadMat.uniforms.bias.value =
     ((0.002 + Math.min(0.12, (4 * viewSpan) / viewportWidth)) * 2 * state.C.near) /

@@ -207,7 +207,6 @@ shadowQuad.frustumCulled = false
 let lastProjection = ''
 const passCamera = new T.Camera()
 const matrix = new T.Matrix4()
-let previous = ''
 function noise() {
   let seed = 712
   const bytes = Uint8Array.from(
@@ -281,7 +280,7 @@ export function updateClouds(
     uniforms.foothills.value?.dispose()
     uniforms.foothills.value = null
     reliefId = land?.scene.uuid
-    previous = ''
+    lastProjection = ''
   }
   cloudUniforms.cloudAmount.value = bankRange.value.y > 0 ? amount : 0
   if (!cloudUniforms.cloudAmount.value) return
@@ -312,8 +311,12 @@ export function updateClouds(
     ...bankRange.value,
     ...sun,
   ].join(',')
-  const key = [projection, ...camera.position, ...matrix.elements].join(',')
-  if (key === previous) return
+  if (
+    projection === lastProjection &&
+    uniforms.origin.value.equals(camera.position) &&
+    uniforms.unprojectRay.value.equals(matrix)
+  )
+    return
   const warmth = T.MathUtils.smoothstep(sun.y, -0.09, 0.03) * (1 - T.MathUtils.smoothstep(sun.y, 0.03, 0.45))
   cloudUniforms.cloudSunTint.value.set(1.2 + 0.41 * warmth, 1.04 - 0.12 * warmth, 0.83 - 0.39 * warmth)
   if (
@@ -331,8 +334,9 @@ export function updateClouds(
   uniforms.solar.value.copy(sun)
   uniforms.drift.value.set(0.038, 0.004, -0.016).multiplyScalar(windTime)
   cloudUniforms.seaDrift.value.set(uniforms.drift.value.x, uniforms.drift.value.z)
-  const start = Math.max(0, camera.position.length() - 24)
-  range.set(start, 1 / (camera.position.length() + 24 - start))
+  const distance = camera.position.length()
+  const start = Math.max(0, distance - 24)
+  range.set(start, 1 / (distance + 24 - start))
   const target = renderer.getRenderTarget()
   const clear = renderer.autoClear
   try {
@@ -347,7 +351,10 @@ export function updateClouds(
       renderer.render(shadowQuad, passCamera)
     }
     lastProjection = projection
-    previous = key
+  } catch (error) {
+    // Les uniformes de caméra ont changé avant la fin du rendu.
+    lastProjection = ''
+    throw error
   } finally {
     renderer.autoClear = clear
     renderer.setRenderTarget(target)
