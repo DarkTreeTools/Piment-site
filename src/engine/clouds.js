@@ -12,6 +12,7 @@ export const cloudUniforms = {
   cloudScreen: { value: size },
   cloudInterval: { value: range },
   cloudAmount: { value: 0 },
+  seaDrift: { value: new T.Vector2() },
   cloudSunTint: { value: new T.Vector3(1, 1, 1) },
 }
 export const cloudGLSL = `
@@ -254,6 +255,7 @@ export function updateClouds(renderer, camera, sun, amount, land, windTime = 0) 
   uniforms.origin.value.copy(camera.position)
   uniforms.solar.value.copy(sun)
   uniforms.drift.value.set(0.038, 0.004, -0.016).multiplyScalar(windTime)
+  cloudUniforms.seaDrift.value.set(uniforms.drift.value.x, uniforms.drift.value.z)
   const start = Math.max(0, camera.position.length() - 24)
   range.set(start, 1 / (camera.position.length() + 24 - start))
   const target = renderer.getRenderTarget()
