@@ -50,6 +50,7 @@ function varyFinish(obj, mat) {
   if (!mat?.isMeshStandardMaterial || mat.userData.varied) return
   mat.userData.varied = true
   if (mat.roughness === 1) mat.roughness = /Tour|Atelier|Usine|Sommet/.test(obj.name) ? 0.72 : 0.85
+  if (mat.userData.soilFinish) return
   const compile = mat.onBeforeCompile,
     key = mat.customProgramCacheKey()
   mat.customProgramCacheKey = () => key + '-grain'
