@@ -12,18 +12,22 @@ export const cloudUniforms = {
   cloudScreen: { value: size },
   cloudInterval: { value: range },
   cloudAmount: { value: 0 },
+  cloudSunTint: { value: new T.Vector3(1, 1, 1) },
 }
 export const cloudGLSL = `
 uniform sampler2D cloudImage;
 uniform vec2 cloudScreen,cloudInterval;
 uniform float cloudAmount;
+uniform vec3 cloudSunTint;
 vec3 overcast(vec3 base,vec3 tint,float distanceToSurface){
  if(cloudAmount<=0.)return base;
  vec4 layer=texture2D(cloudImage,gl_FragCoord.xy/cloudScreen);
  float z=(distanceToSurface-cloudInterval.x)*cloudInterval.y;
  float feather=.08*cloudInterval.y;
  float visible=smoothstep(layer.b-feather,layer.a+feather,z);
- return mix(base,tint*(.52+layer.r*1.43),cloudAmount*visible*layer.g);
+ vec3 shadow=tint*vec3(.34,.40,.51);
+ vec3 radiance=shadow+layer.r*cloudSunTint*(tint+.47*tint.b);
+ return mix(base,radiance,cloudAmount*visible*layer.g);
 }
 `
 
@@ -59,6 +63,18 @@ const quad = new T.Mesh(
  uniform vec2 bankRange,cloudInterval;
  uniform vec3 origin,solar;
  const float span=${world.span.toFixed(2)};
+ // Deux sondes solaires à la place des trois octaves de l'ancienne sonde.
+ // Les détails fins restent sur le rayon de vue.
+ float sunlight(vec3 p,float h,float massBase,float rim,float top){
+   vec3 q=(p+.23*solar)*vec3(1.15,1.3,1.15);
+   float a=texture(volume,q/32.).r;
+   float b=texture(volume,(q*2.6+.35*a)/32.).r;
+   float farNoise=texture(volume,(p+.79*solar)*vec3(1.15,1.3,1.15)/32.).r;
+   vec2 level=h+solar.y*vec2(.23,.79)/top;
+   vec2 mass=massBase+vec2(.84*(a-.5)+.48*(b-.5),.84*(farNoise-.5))-.74*level*level;
+   vec2 blocking=smoothstep(vec2(.0),vec2(.44),mass)*rim;
+   return 1./(1.+dot(blocking,vec2(1.9,1.35)));
+ }
  float shape(vec3 p){
    vec3 q=p*vec3(1.15,1.3,1.15);
    float a=texture(volume,q/32.).r;
@@ -75,6 +91,9 @@ const quad = new T.Mesh(
    float hi=min(cloudInterval.x+1./cloudInterval.y,max(slab.x,slab.y));
    gl_FragColor=vec4(.4,0.,0.,0.);
    if(hi<=lo)return;
+   float day=smoothstep(-.065,.12,solar.y);
+   float forward=max(0.,dot(d,solar));
+   float halo=day*.64/(1.+18.*(1.-forward));
    // Fixer le pas dans le monde pour éviter les tranches étirées à l'horizon.
    float stepLen=clamp(top*.14,.095,.21);
    float travel=lo+.5*min(stepLen,hi-lo);
@@ -102,11 +121,13 @@ const quad = new T.Mesh(
      }
      rim*=1.-smoothstep(.68,1.,abs(h));
      float n=shape(p);
-     float mass=.38*min(t,1.)+.78*(f.b-.5)+1.55*(n-.5);
+     float massBase=.38*min(t,1.)+.78*(f.b-.5);
+     float mass=massBase+1.55*(n-.5);
      float density=smoothstep(.03,.42,mass-.74*h*h)*rim;
      if(density<.001){travel+=stepLen;continue;}
-     float shade=shape(p+.28*solar);
-     float lit=clamp(.19+.55*h+1.85*(n-shade)+.18*(1.-density),.035,.97);
+     float direct=day>0.?sunlight(p,h,massBase,rim,top):0.;
+     float ambient=.11+.17*smoothstep(-.55,.85,h);
+     float lit=ambient+direct*(day*.68+halo*(1.-density));
      float absorb=1.-exp(-density*stepLen*5.);
      // Moyenne et variance incrémentales pour éviter les sauts du premier échantillon.
      float w=trans*absorb;
@@ -216,6 +237,8 @@ export function updateClouds(renderer, camera, sun, amount, land) {
     ...sun,
   ].join(',')
   if (key === previous) return
+  const warmth = T.MathUtils.smoothstep(sun.y, -0.09, 0.03) * (1 - T.MathUtils.smoothstep(sun.y, 0.03, 0.45))
+  cloudUniforms.cloudSunTint.value.set(1.2 + 0.41 * warmth, 1.04 - 0.12 * warmth, 0.83 - 0.39 * warmth)
   if (
     renderer.extensions.has('EXT_color_buffer_float') ||
     renderer.extensions.has('EXT_color_buffer_half_float')
