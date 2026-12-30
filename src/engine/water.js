@@ -522,9 +522,19 @@ function waterMaterial(sea = false, waterData = null) {
  // Reserve the direct highlight for the narrower solar lobe below.
  outgoingLight=max(vec3(0.),outgoingLight-.88*reflectedLight.directSpecular);
  #ifdef USE_COLOR
- // Optical depth is an artistic proxy, not measured bathymetry. Vary the
- // shelf width along the bank to avoid a continuous turquoise outline.
- float shelfWidth=mix(.022,.135,wash)*mix(1.,.52,riverClass);
+ // Fold the same map-space wash twice. The shore distance (km) stretches
+ // the folds into ribbons around bends and islands, without a moving UV seam.
+ vec2 bed=waterInfo.yz;
+ vec2 poolUV=xz+warp*1.65+tilt*.29;
+ vec2 curl=sin(mat2(6.7,-4.3,3.2,7.9)*poolUV+warp.yx*6.);
+ vec2 folded=poolUV+curl*.108;
+ float tide=dot(folded,vec2(5.7,-3.4))+curl.y*.85;
+ float eddy=.5+.5*sin(tide+2.1*warp.x);
+ float vein=vColor.r*48.+tide*.55+curl.x*1.45;
+ float filament=vein+1.2*sin(vein*.72+curl.y);
+ float thread=.5+.5*sin(filament)*(1.-smoothstep(.65,2.7,fwidth(filament)));
+ float bloom=smoothstep(.27,.88,.54*eddy+.28*wash+.18*thread);
+ float shelfWidth=mix(.038,.158,bloom)*mix(1.,.68,riverClass);
  float shelf=1.-smoothstep(.0,shelfWidth,vColor.r);
  float bankEdge=1.-smoothstep(0.,.28,vColor.g-1.);
  float offshore=smoothstep(.035,.48,vColor.r);
@@ -533,21 +543,27 @@ function waterMaterial(sea = false, waterData = null) {
  basin=mix(basin,vec3(.004,.033,.083),offshore*.78);
  basin=mix(basin,vec3(.009,.081,.098),riverClass*.48);
  vec3 jade=mix(vec3(.021,.143,.151),vec3(.076,.29,.238),wash);
- // Broken washes on the bed: warp stays anchored, tilt refracts the edges.
- float brush=smoothstep(-.12,.12,warp.y-.54*warp.x+tilt.x*1.8+tilt.y);
- vec2 bed=waterInfo.yz;
+ // Cool jade between patches of olive, warm umber and sunlit sand.
+ float brush=smoothstep(.2,.84,.6*eddy+.4*thread);
  vec3 weeds=mix(vec3(.014,.108,.087),vec3(.102,.164,.052),brush);
  vec3 bottom=mix(jade,weeds,max(bed.x,0.)*(.48+.5*brush));
  bottom=mix(bottom,vec3(.089,.138,.159),max(-bed.x,0.));
- vec3 silt=mix(vec3(.067,.076,.042),vec3(.175,.132,.068),brush);
- bottom=mix(bottom,silt,max(-bed.y,0.)*.82);
- bottom=mix(bottom,vec3(.35,.292,.158),max(bed.y,0.)*(.55+.4*brush));
- vec3 pigment=mix(basin,bottom,shelf*(.48+.39*wash));
+ vec3 silt=mix(vec3(.095,.067,.036),vec3(.31,.155,.069),brush);
+ vec3 sand=mix(vec3(.275,.135,.052),vec3(.56,.366,.177),thread);
+ float mineral=1.-.7*abs(bed.x);
+ float deposit=smoothstep(.48,.91,.58*eddy+.25*thread+.17*wash)*mineral;
+ bottom=mix(bottom,silt,max(-bed.y,0.)*(.6+.36*brush));
+ bottom=mix(bottom,sand,clamp(max(bed.y,0.)*.88+deposit*(.83+.46*bed.y),0.,1.));
+ // Diluted pigment trails beyond the shelf. Keep clear blue channels between them.
+ float plume=bloom*(1.-smoothstep(.04,.32,vColor.r))*(.15+.45*thread);
+ vec3 hazeInk=mix(vec3(.042,.236,.232),vec3(.34,.267,.155),deposit);
+ vec3 pigment=mix(basin,hazeInk,plume);
+ pigment=mix(pigment,bottom,shelf*(.64+.29*brush));
  pigment+=vec3(.08,.063,.028)*bankEdge*wash*waterSunlight;
  pigment*=waterDay*(1.-.42*cloudVeil);
  // Preserve direct lighting, local shadows and the fine lines of current.
  outgoingLight*=mix(vec3(.46,.61,.7),vec3(.13,.22,.35),offshore);
- outgoingLight=mix(outgoingLight,pigment,mix(.58,.76,offshore)-.16*riverClass);
+ outgoingLight=mix(outgoingLight,pigment,mix(.58,.76,offshore)-.16*riverClass+.19*shelf);
  // Reflect the sky gradient in view space, using the existing wave normals.
  vec3 skyRay=reflect(-waterView,waveUp);
  float skyHeight=clamp(dot(skyRay,viewMatrix[1].xyz),0.,1.);
