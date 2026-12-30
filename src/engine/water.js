@@ -428,6 +428,8 @@ function waterMaterial(sea = false, waterData = null) {
     s.uniforms.currentMap = { value: waterData?.ink?.userData.current || null }
     s.uniforms.normalTile = { value: waterNormals() }
     s.uniforms.waterSun = state.S.userData.airSun ??= { value: new V(0, 1, 0) }
+    s.uniforms.waterHorizon = state.S.userData.skyHorizon ??= { value: new T.Color() }
+    s.uniforms.waterZenith = state.S.userData.skyZenith ??= { value: new T.Color() }
     bindInk(s, waterData)
     s.uniforms.waveTime = waveTime
     s.vertexShader =
@@ -439,6 +441,7 @@ function waterMaterial(sea = false, waterData = null) {
       )
     s.fragmentShader =
       rippleGLSL +
+      'uniform vec3 waterHorizon,waterZenith;\n' +
       'uniform sampler2D normalTile,currentMap,rapidMask;uniform vec3 waterSun; varying vec3 waterInfo;varying vec3 lakePos;\n' +
       replaceShader(
         replaceShader(
@@ -452,7 +455,7 @@ function waterMaterial(sea = false, waterData = null) {
  float riverClass=1.-smoothstep(.15,.55,abs(waterInfo.x-2.));
  diffuseColor.rgb=mix(vec3(.034,.235,.323),vec3(.054,.253,.268),riverClass);
  #endif
- float fres=pow(1.-clamp(abs(dot(normalize(vViewPosition),viewMatrix[1].xyz)),0.,1.),5.);
+ vec3 waterView=normalize(vViewPosition);
  // Crossfade two advected normals so bends never stretch the pattern indefinitely.
  vec2 streamUV=lakePos.xz*riverUV.xy+riverUV.zw;
  vec2 velocity=(texture2D(currentMap,streamUV).rg*255.-128.)/105.;
@@ -488,14 +491,22 @@ function waterMaterial(sea = false, waterData = null) {
  vec3 attenuation=mix(vec3(1.22,.91,.43),vec3(.88,.72,.54),riverClass);
  outgoingLight*=exp(-attenuation*offshore);
  outgoingLight+=vec3(.095,.17,.106)*shallows*waterDay;
- vec3 skyReturn=vec3(.36,.57,.76)*waterDay;
- outgoingLight=mix(outgoingLight,skyReturn,.02+.28*fres);
+ // Reflect the sky gradient in view space, using the existing wave normals.
+ vec3 skyRay=reflect(-waterView,waveUp);
+ float skyHeight=clamp(dot(skyRay,viewMatrix[1].xyz),0.,1.);
+ float waterSunFacing=max(0.,dot(skyRay,mat3(viewMatrix)*waterSun));
+ vec3 skyReturn=mix(waterHorizon,waterZenith,smoothstep(0.,.68,skyHeight));
+ skyReturn*=.85+.35*waterSunFacing*waterSunFacing;
+ // Schlick with a softened grazing reflection to retain the painted water colour.
+ float waterEdge=1.-clamp(abs(dot(waterView,waveUp)),0.,1.);
+ float fres=.02+.98*waterEdge*waterEdge*waterEdge*waterEdge*waterEdge;
+ outgoingLight=mix(outgoingLight,skyReturn,fres*mix(.84,.52,riverClass));
  #endif
  // A soft solar glint aligned with the directional light in view space.
  #if NUM_DIR_LIGHTS > 0
  vec3 waterUp=waveUp;
  vec3 reflectedSun=reflect(-directionalLights[0].direction,waterUp);
- float alignment=max(0.,dot(normalize(vViewPosition),reflectedSun));
+ float alignment=max(0.,dot(waterView,reflectedSun));
  float glint=.085*pow(alignment,36.)+.42*pow(alignment,320.);
  outgoingLight+=directionalLights[0].color*glint;
  #endif

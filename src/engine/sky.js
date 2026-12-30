@@ -48,8 +48,8 @@ function createDome() {
     bankField,
     seaMap: { value: seaTexture() },
     solarDir: (state.S.userData.airSun ??= { value: new V(0, 1, 0) }),
-    horizon: { value: new T.Color() },
-    zenith: { value: new T.Color() },
+    horizon: (state.S.userData.skyHorizon ??= { value: new T.Color() }),
+    zenith: (state.S.userData.skyZenith ??= { value: new T.Color() }),
   }
   const material = new T.ShaderMaterial({
     uniforms,
