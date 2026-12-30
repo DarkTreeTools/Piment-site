@@ -131,7 +131,7 @@ function channelPotential(nx, nz, types, dir, field, speed, rates, reaches) {
   return { solved, ms: performance.now() - start }
 }
 
-function riverInk(nx, nz, types, dir, rates, reaches = []) {
+function riverInk(nx, nz, types, dir, rates, reaches = [], cellMetres = 1) {
   if (!types.includes(2)) return null
   const size = 8,
     c = createCanvas()
@@ -307,13 +307,30 @@ function riverInk(nx, nz, types, dir, rates, reaches = []) {
   let tex = new T.CanvasTexture(c)
   tex.flipY = false
   tex.anisotropy = 2
-  // Low resolution vector map, signed speed in RG. Extend past the polygon edge.
+  // Estimate cross-stream width once. Store it in the current map's unused B
+  // channel (10 m per unit), smoothed with the same kernel as velocity.
+  const widths = new Uint8Array(N)
+  const limit = Math.min(64, Math.ceil(2550 / cellMetres))
+  for (const i of ids) {
+    const x = (i % nx) + .5, y = Math.floor(i / nx) + .5
+    const u = field[2 * i], v = field[2 * i + 1]
+    if (u * u + v * v < .01) continue
+    let width = 1
+    for (const sign of [-1, 1]) {
+      for (let step = 1; step <= limit; step++) {
+        if (types[cell(x - sign * step * v, y + sign * step * u)] !== 2) break
+        width++
+      }
+    }
+    widths[i] = Math.min(255, Math.round(width * cellMetres / 10))
+  }
   const pixels = new Uint8Array(N * 4)
   for (let i = 0; i < N; i++) {
     let x = i % nx,
       y = Math.floor(i / nx),
       u = 0,
       v = 0,
+      widthSum = 0,
       total = 0
     for (let b = -2; b <= 2; b++)
       for (let a = -2; a <= 2; a++) {
@@ -322,11 +339,13 @@ function riverInk(nx, nz, types, dir, rates, reaches = []) {
         let w = (3 - Math.abs(a)) * (3 - Math.abs(b))
         u += field[2 * q] * w * speedMap[q]
         v += field[2 * q + 1] * w * speedMap[q]
+        widthSum += widths[q] * w
         total += w
       }
     let k = 105 / Math.max(total, 1)
     pixels[i * 4] = 128 + Math.round(u * k)
     pixels[i * 4 + 1] = 128 + Math.round(v * k)
+    pixels[i * 4 + 2] = Math.round(widthSum / Math.max(total, 1))
     pixels[i * 4 + 3] = 255
   }
   const current = new T.DataTexture(pixels, nx, nz)
@@ -472,7 +491,8 @@ function waterMaterial(sea = false, waterData = null) {
  float waterSunlight=1.;
  // Crossfade two advected normals so bends never stretch the pattern indefinitely.
  vec2 streamUV=lakePos.xz*riverUV.xy+riverUV.zw;
- vec2 velocity=(texture2D(currentMap,streamUV).rg*255.-128.)/105.;
+ vec3 flowSample=texture2D(currentMap,streamUV).rgb;
+ vec2 velocity=(flowSample.rg*255.-128.)/105.;
  float riverMask=1.-smoothstep(.12,.42,abs(waterInfo.x-2.));
  float phase=fract(waveTime*.155),offsetPhase=fract(phase+.5);
  // Continuous map-space warp breaks up the tile grid without moving with the camera.
@@ -534,7 +554,9 @@ function waterMaterial(sea = false, waterData = null) {
  float filament=vein+1.2*sin(vein*.72+curl.y);
  float thread=.5+.5*sin(filament)*(1.-smoothstep(.65,2.7,fwidth(filament)));
  float bloom=smoothstep(.27,.88,.54*eddy+.28*wash+.18*thread);
- float shelfWidth=mix(.038,.158,bloom)*mix(1.,.68,riverClass);
+ float channelWidth=max(.045,flowSample.b*2.55);
+ float shelfWidth=mix(mix(.038,.158,bloom),
+   min(.21,channelWidth*.23)*mix(.18,1.,bloom),riverClass);
  float shelf=1.-smoothstep(.0,shelfWidth,vColor.r);
  float bankEdge=1.-smoothstep(0.,.28,vColor.g-1.);
  float offshore=smoothstep(.035,.48,vColor.r);
@@ -556,19 +578,27 @@ function waterMaterial(sea = false, waterData = null) {
  bottom=mix(bottom,sand,clamp(max(bed.y,0.)*.88+deposit*(.83+.46*bed.y),0.,1.));
  // Diluted pigment trails beyond the shelf. Keep clear blue channels between them.
  float suspended=thread;
- if(channel && vColor.r<.32){
-   // Advect only suspended ink at ~6% of the normal-map drift speed.
-   // Each layer resets while invisible so bends never accumulate shear.
-   vec2 age=fract(waveTime*vec2(1./48.)+vec2(0.,.5));
-   vec2 travel=(age-.5)*.115;
-   vec2 pattern=vec2(dot(xz,vec2(23.,-11.)),dot(xz,vec2(9.,26.)));
-   vec2 speed=vec2(dot(velocity,vec2(23.,-11.)),dot(velocity,vec2(9.,26.)));
-   vec2 trails=sin(pattern-speed*travel+curl*1.45+warp.yx*5.);
-   float inkFlow=mix(trails.x,trails.y,smoothstep(0.,1.,abs(2.*age.x-1.)));
-   float moving=smoothstep(.015,.18,length(velocity))*riverMask;
-   suspended=mix(thread,.5+.5*inkFlow,.58*moving);
- }
  float plume=bloom*(1.-smoothstep(.04,.32,vColor.r))*(.15+.45*suspended);
+ if(channel){
+   plume=0.;
+   if(vColor.r<channelWidth*.49){
+     // Move the envelope and its fine streaks together. Reset each layer
+     // only at zero weight, keeping the sand and vegetation stationary.
+     vec2 age=fract(waveTime/48.+vec2(0.,.5));
+     vec2 travel=(age-.5)*.575;
+     vec2 a=xz-velocity*travel.x;
+     vec2 b=xz-velocity*travel.y;
+     vec2 fold=sin(vec2(dot(a,vec2(6.,9.)),dot(b,vec2(-8.,5.)))+warp*3.);
+     vec2 phaseInk=vec2(dot(a,vec2(14.,-8.)),dot(b,vec2(10.,15.)))+fold*1.35;
+     vec2 trails=.5+.34*sin(phaseInk)+.16*sin(phaseInk*2.3+fold);
+     float moving=smoothstep(.015,.18,length(velocity));
+     float blendInk=smoothstep(0.,1.,abs(2.*age.x-1.));
+     suspended=mix(thread,mix(trails.x,trails.y,blendInk),moving);
+     float density=smoothstep(.15,.85,.68*suspended+.32*bloom);
+     float reachKm=channelWidth*mix(.055,.49,density);
+     plume=(1.-smoothstep(.08*reachKm,reachKm,vColor.r))*(.07+.67*density);
+   }
+ }
  vec3 hazeInk=mix(vec3(.042,.236,.232),vec3(.34,.267,.155),deposit);
  vec3 pigment=mix(basin,hazeInk,plume);
  pigment=mix(pigment,bottom,shelf*(.64+.29*brush));

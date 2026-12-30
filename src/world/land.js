@@ -521,7 +521,7 @@ async function buildLand(
         wetQueue.push(q)
       }
   }
-  const ink = riverInk(nx, nz, waterTypes, directions, flowSpeed, north?.reaches)
+  const ink = riverInk(nx, nz, waterTypes, directions, flowSpeed, north?.reaches, mapWidth / nx / metre)
   const waterDone = timing.begin('Ajustement des plans d’eau')
   fitWater(nx, nz, coverMap, heights)
   waterDone()
