@@ -163,7 +163,7 @@ state.angle = -0.28
 state.zoom = 1
 state.detailSpec = null
 
-state.reliefChoice = 4
+state.reliefChoice = 2
 
 function setRelief(value) {
   pendingZoom = null
@@ -255,6 +255,7 @@ function setRoadScale(unit, land, valid, lo, vertical) {
   guideCache = null
   if (state.detailSpec?.land !== land) state.detailSpec?.land?.ink?.dispose()
   state.detailSpec = { unit, land, valid, lo, vertical }
+  if (land?.defaultRelief) state.reliefChoice = land.defaultRelief
   setReliefRatio(1)
   if (land) setRelief(state.reliefChoice)
 }

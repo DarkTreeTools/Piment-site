@@ -415,6 +415,8 @@ async function buildLand(
   }
   let metre = unitsPerMetre(mapScale, origin.lat),
     factor = Math.min(8, 3 / Math.max(0.001, (max - min) * metre)),
+    reliefRange = max - min,
+    defaultRelief = reliefRange < 100 ? 4 : reliefRange >= 1200 ? 1 : 2,
     scene = new T.Group()
   function gridHeight(i, j) {
     return (heights[j * (nx + 1) + i] - min) * metre * factor
@@ -1539,6 +1541,8 @@ async function buildLand(
     nx,
     nz,
     min,
+    reliefRange,
+    defaultRelief,
     classAt,
     local: estimated,
     bundled,
