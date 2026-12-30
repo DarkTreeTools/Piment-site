@@ -17,6 +17,7 @@ import {
   aoEnabled,
   sun,
   waveTime,
+  waterWind,
   mapLights,
   reliefRatio,
   configureCanvas,
@@ -109,8 +110,14 @@ reduceMotion.addEventListener('change', () => {
 })
 function updateTime() {
   const now = performance.now()
-  if (lastTick && movingClouds() && !document.hidden)
-    windTime += Math.min(250, now - lastTick) * 0.001 * Number(wind.value)
+  if (lastTick && !document.hidden) {
+    const dt = Math.min(250, now - lastTick) * 0.001 * Number(wind.value)
+    if (movingClouds()) windTime += dt
+    if (!reduceMotion.matches) {
+      waterWind.value.x += .038 * dt
+      waterWind.value.y -= .016 * dt
+    }
+  }
   lastTick = lastRendered = now
   waveTime.value = reduceMotion.matches ? 0 : now * 0.001
 }

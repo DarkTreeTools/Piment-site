@@ -153,17 +153,18 @@ export function createGrading() {
    float z=textureLod(shoreDepth,uv,0.).r*2.-1.;
    return -1./(shoreProjectionInv[2][3]*z+shoreProjectionInv[3][3]);
  }
- // Read the current lit scene only after a depth crossing. Reflections use
- // the mean water plane so existing surface detail doesn't break silhouettes.
- vec3 reflectShore(vec3 water,float coverage){
+ // Use the wave's elevation component to bend the ray in the vertical plane.
+ vec3 reflectShore(vec3 water,float coverage,float bend){
    vec2 focal=.5/vec2(shoreProjectionInv[0][0],shoreProjectionInv[1][1]);
    vec3 origin=vec3((.5-coord)/focal,1.)*shoreZ(coord);
-   vec3 ray=reflect(normalize(origin),shoreUp);
-   float rise=dot(ray,shoreUp);
+   vec3 incident=normalize(origin);
+   float rise=-dot(incident,shoreUp);
    if(rise<=.001) return water;
+   float lifted=rise+clamp(bend,-.32*rise,.32*rise);
+   vec3 ray=incident+2.*lifted*shoreUp;
    // Project the reflected ray once. Equal UV steps correspond to equal
    // changes in inverse depth, even at grazing angles.
-   vec2 slope=2.*rise*(focal*shoreUp.xy+(coord-.5)*shoreUp.z);
+   vec2 slope=2.*lifted*(focal*shoreUp.xy+(coord-.5)*shoreUp.z);
    float span=length(slope);
    if(span<.0001) return water;
    vec2 direction=slope/span;
@@ -211,8 +212,13 @@ export function createGrading() {
  void main(){
   vec4 source=texture2D(image,coord);
   if(source.a<0.){
-    // Resolve MSAA coverage between opaque land (+1) and water (-4).
-    if(shoreDepthReady>0.) source.rgb=reflectShore(source.rgb,clamp((1.-source.a)*.2,0.,1.));
+    // Mixed MSAA edges retain coverage but use a flat normal.
+    if(shoreDepthReady>0.){
+      bool fullWater=source.a<-3.5;
+      float coverage=fullWater?1.:clamp((1.-source.a)*.2,0.,1.);
+      float bend=fullWater?(source.a+4.)/12.:0.;
+      source.rgb=reflectShore(source.rgb,coverage,bend);
+    }
     source.a=1.;
   }
   vec3 encoded=log2(1.+64.*max(source.rgb,vec3(0.)));

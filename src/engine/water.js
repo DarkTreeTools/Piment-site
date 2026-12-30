@@ -1,7 +1,7 @@
 import { createCanvas } from './context.js'
 import { tau, cos, sin, T, V } from './math.js'
 import { state } from '../state.js'
-import { waveTime } from './context.js'
+import { waveTime, waterWind } from './context.js'
 import { replaceShader } from '../shaders.js'
 import { gradedRenderers } from './hdr.js'
 
@@ -434,6 +434,7 @@ function waterMaterial(sea = false, waterData = null) {
     s.uniforms.waterZenith = state.S.userData.skyZenith ??= { value: new T.Color() }
     bindInk(s, waterData)
     s.uniforms.waveTime = waveTime
+    s.uniforms.waterWind = waterWind
     s.vertexShader =
       'attribute vec3 hydro;varying vec3 waterInfo;varying vec3 lakePos;\n' +
       replaceShader(
@@ -443,7 +444,7 @@ function waterMaterial(sea = false, waterData = null) {
       )
     s.fragmentShader =
       rippleGLSL +
-      'uniform vec3 waterHorizon,waterZenith;\n' +
+      'uniform vec3 waterHorizon,waterZenith;uniform vec2 waterWind;\n' +
       'uniform sampler2D normalTile,currentMap,rapidMask;uniform vec3 waterSun; varying vec3 waterInfo;varying vec3 lakePos;\n' +
       replaceShader(
         replaceShader(
@@ -463,14 +464,34 @@ function waterMaterial(sea = false, waterData = null) {
  vec2 velocity=(texture2D(currentMap,streamUV).rg*255.-128.)/105.;
  float riverMask=1.-smoothstep(.12,.42,abs(waterInfo.x-2.));
  float phase=fract(waveTime*.155),offsetPhase=fract(phase+.5);
- vec2 baseUV=lakePos.xz*1.65;
- vec3 w1=texture2D(normalTile,baseUV-velocity*(phase-.5)*.42).rgb;
- vec3 w2=texture2D(normalTile,(baseUV-velocity*(offsetPhase-.5)*.42)*1.37+vec2(.37,.19)).rgb;
- vec3 waves=mix(w1,w2,abs(2.*phase-1.));
- vec2 slope=(waves.rg-.502)*riverMask;
+ // Continuous map-space warp breaks up the tile grid without moving with the camera.
+ vec2 xz=lakePos.xz;
+ vec2 warp=.13*sin(mat2(1.73,-2.31,2.07,1.19)*xz)
+          +.047*sin(mat2(4.21,3.17,-3.63,5.13)*xz);
+ // Shore distance is stored in km. Blend fixed scales, never scale UVs by width.
+ float openWater=0.;
+ #ifdef USE_COLOR
+ openWater=smoothstep(.025,.24,vColor.r);
+ #endif
+ // Keep the original current speed in model units at both wavelengths.
+ bool channel=riverMask>.5;
+ vec2 drift1=channel?velocity*(phase-.5)*(.42/1.65):waterWind*.36;
+ vec2 drift2=channel?velocity*(offsetPhase-.5)*(.42/1.65):waterWind*.29;
+ float blendPhase=channel?abs(2.*phase-1.):.5;
+ mat2 turn=mat2(.7986,.6018,-.6018,.7986);
+ vec2 fine=xz*2.63+warp;
+ vec2 broad=xz*.82-warp.yx*.43;
+ vec3 w1=texture2D(normalTile,fine-drift1*2.63).rgb;
+ vec3 w2=texture2D(normalTile,(fine-drift2*2.63)*1.37+vec2(.37,.19)).rgb;
+ vec3 waves=mix(w1,w2,blendPhase);
+ vec2 s1=texture2D(normalTile,turn*(broad-drift1*.82)).rg;
+ vec2 s2=texture2D(normalTile,turn*(broad-drift2*.82)*1.23+vec2(.31,.73)).rg;
+ vec2 swell=(mix(s1,s2,blendPhase)-.502)*turn;
+ vec2 slope=mix(waves.rg-.502,swell,mix(.12,.79,openWater));
  vec2 axis=velocity/max(length(velocity),.001);
- slope-=.63*axis*dot(slope,axis);
- vec3 waveUp=normalize(mat3(viewMatrix)*vec3(.073*slope.x,1.,.073*slope.y));
+ slope-=.63*riverMask*axis*dot(slope,axis);
+ vec2 tilt=slope*mix(vec2(.108,.075),vec2(.125),riverMask);
+ vec3 waveUp=normalize(mat3(viewMatrix)*vec3(tilt.x,1.,tilt.y));
  vec3 rippleInk=waterEffect(lakePos.xz,waterInfo,lakePos.xz);
  diffuseColor.rgb+=mix(rippleInk,rippleInk*.48+vec3(.038,.066,.072)*waves.b,riverMask);
 
@@ -483,6 +504,8 @@ function waterMaterial(sea = false, waterData = null) {
         '#include <opaque_fragment>',
         `
  float waterDay=.06+.94*smoothstep(-.12,.28,waterSun.y);
+ // Reserve the direct highlight for the narrower solar lobe below.
+ outgoingLight=max(vec3(0.),outgoingLight-.88*reflectedLight.directSpecular);
  #ifdef USE_COLOR
  float bank=max(0.,vColor.g-1.);
  float shallows=1.-smoothstep(0.,.33333,bank);
@@ -509,13 +532,15 @@ function waterMaterial(sea = false, waterData = null) {
  float fres=.02+.98*edge2*edge2*waterEdge;
  fres+=.14*edge2*(1.-fres);
  outgoingLight=mix(outgoingLight,skyReturn,fres*mix(1.,.91,riverClass));
+ float oblique=smoothstep(.10,.38,skyHeight)*(1.-smoothstep(.65,.95,skyHeight));
+ outgoingLight*=1.-oblique*mix(.10,.22,offshore);
  #endif
- // A soft solar glint aligned with the directional light in view space.
+ // A tight core with a faint shoulder across the moving wave crests.
  #if NUM_DIR_LIGHTS > 0
  vec3 waterUp=waveUp;
  vec3 reflectedSun=reflect(-directionalLights[0].direction,waterUp);
- float alignment=max(0.,dot(waterView,reflectedSun));
- float glint=.085*pow(alignment,36.)+.42*pow(alignment,320.);
+ float alignment=clamp(dot(waterView,reflectedSun),0.,1.);
+ float glint=.032*pow(alignment,240.)+.92*pow(alignment,2200.);
  outgoingLight+=directionalLights[0].color*glint;
  #endif
  #ifdef USE_COLOR
@@ -531,8 +556,9 @@ function waterMaterial(sea = false, waterData = null) {
  #endif
  #include <opaque_fragment>
  #ifdef WATER_HDR_MASK
- // Negative alpha marks opaque water only in the linear half-float target.
- gl_FragColor.a=-4.;
+ // Carry the change in reflection elevation in the HDR water mask.
+ float bend=dot(waterView,waveUp-viewMatrix[1].xyz);
+ gl_FragColor.a=-4.+clamp(bend*12.,-.44,.44);
  #endif`,
       )
   }

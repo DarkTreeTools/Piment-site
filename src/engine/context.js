@@ -5,6 +5,7 @@ sun.position.set(-6, 10, 4)
 // Temporary visual comparison, shared by dynamic and terrain occlusion.
 export const aoEnabled = { value: true }
 export const waveTime = { value: 0 },
+  waterWind = { value: new T.Vector2() },
   mapLights = []
 export let reliefRatio = 1,
   createCanvas
