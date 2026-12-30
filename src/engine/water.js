@@ -385,7 +385,7 @@ vec3 waterEffect(vec2 p,vec3 info,vec2 world){
  float t=waveTime*1.32;
  float crest=dot(phase,vec2(cos(t),sin(t)));
  // Vary the visible crest length without changing the current speed.
- float lines=smoothstep(.02,.46,crest+mix(-.28,.12,ink.b))*ink.a;
+ float lines=smoothstep(.02,.46,crest+mix(-.28,.12,ink.b))*ink.a*.72;
  vec3 current=vec3(-.018,.004,.062)+vec3(.25,.37,.41)*lines;
  return mix(info.x<.5?ripples(p*.82)*.86:vec3(0.),current,river);
 }
@@ -550,13 +550,14 @@ function waterMaterial(sea = false, waterData = null) {
  vec2 folded=poolUV+curl*.108;
  float tide=dot(folded,vec2(5.7,-3.4))+curl.y*.85;
  float eddy=.5+.5*sin(tide+2.1*warp.x);
- float vein=vColor.r*48.+tide*.55+curl.x*1.45;
+ // Distance controls dilution only. Never repeat bands along the shoreline.
+ float vein=dot(folded,vec2(-4.7,8.1))+tide*.35+curl.x*.82;
  float filament=vein+1.2*sin(vein*.72+curl.y);
  float thread=.5+.5*sin(filament)*(1.-smoothstep(.65,2.7,fwidth(filament)));
  float bloom=smoothstep(.27,.88,.54*eddy+.28*wash+.18*thread);
  float channelWidth=max(.045,flowSample.b*2.55);
  float shelfWidth=mix(mix(.038,.158,bloom),
-   min(.21,channelWidth*.23)*mix(.18,1.,bloom),riverClass);
+   min(.32,channelWidth*.28)*mix(.23,1.,bloom),riverClass);
  float shelf=1.-smoothstep(.0,shelfWidth,vColor.r);
  float bankEdge=1.-smoothstep(0.,.28,vColor.g-1.);
  float offshore=smoothstep(.035,.48,vColor.r);
@@ -571,9 +572,9 @@ function waterMaterial(sea = false, waterData = null) {
  vec3 bottom=mix(jade,weeds,max(bed.x,0.)*(.48+.5*brush));
  bottom=mix(bottom,vec3(.089,.138,.159),max(-bed.x,0.));
  vec3 silt=mix(vec3(.095,.067,.036),vec3(.31,.155,.069),brush);
- vec3 sand=mix(vec3(.275,.135,.052),vec3(.56,.366,.177),thread);
+ vec3 sand=mix(vec3(.192,.106,.054),vec3(.42,.30,.154),thread);
  float mineral=1.-.7*abs(bed.x);
- float deposit=smoothstep(.48,.91,.58*eddy+.25*thread+.17*wash)*mineral;
+ float deposit=smoothstep(.67,.98,.58*eddy+.25*thread+.17*wash)*mineral;
  bottom=mix(bottom,silt,max(-bed.y,0.)*(.6+.36*brush));
  bottom=mix(bottom,sand,clamp(max(bed.y,0.)*.88+deposit*(.83+.46*bed.y),0.,1.));
  // Diluted pigment trails beyond the shelf. Keep clear blue channels between them.
@@ -594,15 +595,15 @@ function waterMaterial(sea = false, waterData = null) {
      float moving=smoothstep(.015,.18,length(velocity));
      float blendInk=smoothstep(0.,1.,abs(2.*age.x-1.));
      suspended=mix(thread,mix(trails.x,trails.y,blendInk),moving);
-     float density=smoothstep(.15,.85,.68*suspended+.32*bloom);
-     float reachKm=channelWidth*mix(.055,.49,density);
-     plume=(1.-smoothstep(.08*reachKm,reachKm,vColor.r))*(.07+.67*density);
+     float density=smoothstep(.14,.87,.53*suspended+.47*bloom);
+     float bankMix=1.-smoothstep(.0,.49,vColor.r/channelWidth);
+     plume=bankMix*(.08+.71*density);
    }
  }
- vec3 hazeInk=mix(vec3(.042,.236,.232),vec3(.34,.267,.155),deposit);
+ vec3 hazeInk=mix(vec3(.018,.256,.253),vec3(.16,.187,.134),deposit*.48);
  vec3 pigment=mix(basin,hazeInk,plume);
  pigment=mix(pigment,bottom,shelf*(.64+.29*brush));
- pigment+=vec3(.08,.063,.028)*bankEdge*wash*waterSunlight;
+ pigment+=vec3(.04,.034,.017)*bankEdge*wash*waterSunlight;
  pigment*=waterDay*(1.-.42*cloudVeil);
  // Preserve direct lighting, local shadows and the fine lines of current.
  outgoingLight*=mix(vec3(.46,.61,.7),vec3(.13,.22,.35),offshore);
