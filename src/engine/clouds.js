@@ -35,6 +35,7 @@ const uniforms = {
   bankField,
   bankRange,
   cloudInterval: cloudUniforms.cloudInterval,
+  drift: { value: new T.Vector3() },
   volume: { value: null },
   foothills: { value: null },
   uplift: { value: 0 },
@@ -61,14 +62,14 @@ const quad = new T.Mesh(
  uniform sampler2D bankField,foothills;
  uniform float uplift;
  uniform vec2 bankRange,cloudInterval;
- uniform vec3 origin,solar;
+ uniform vec3 origin,solar,drift;
  const float span=${world.span.toFixed(2)};
  // Deux sondes solaires à la place des trois octaves de l'ancienne sonde.
  // Les détails fins restent sur le rayon de vue.
  float sunlight(vec3 p,float h,float massBase,float rim,float top){
    vec3 q=(p+.23*solar)*vec3(1.15,1.3,1.15);
    float a=texture(volume,q/32.).r;
-   float b=texture(volume,(q*2.6+.35*a)/32.).r;
+   float b=texture(volume,(q*2.6+.35*a+drift.yzx*.48)/32.).r;
    float farNoise=texture(volume,(p+.79*solar)*vec3(1.15,1.3,1.15)/32.).r;
    vec2 level=h+solar.y*vec2(.23,.79)/top;
    vec2 mass=massBase+vec2(.84*(a-.5)+.48*(b-.5),.84*(farNoise-.5))-.74*level*level;
@@ -78,8 +79,8 @@ const quad = new T.Mesh(
  float shape(vec3 p){
    vec3 q=p*vec3(1.15,1.3,1.15);
    float a=texture(volume,q/32.).r;
-   float b=texture(volume,(q*2.6+.35*a)/32.).r;
-   float c=texture(volume,(q*6.8+.45*b)/32.).r;
+   float b=texture(volume,(q*2.6+.35*a+drift.yzx*.48)/32.).r;
+   float c=texture(volume,(q*6.8+.45*b-drift.zxy*1.6)/32.).r;
    return .54*a+.31*b+.15*c;
  }
  void main(){
@@ -120,12 +121,14 @@ const quad = new T.Mesh(
        continue;
      }
      rim*=1.-smoothstep(.68,1.,abs(h));
-     float n=shape(p);
+     // Déplacer la densité et son éclairage ensemble, sans déplacer le masque ni le relief.
+     vec3 moving=p-drift;
+     float n=shape(moving);
      float massBase=.38*min(t,1.)+.78*(f.b-.5);
      float mass=massBase+1.55*(n-.5);
      float density=smoothstep(.03,.42,mass-.74*h*h)*rim;
      if(density<.001){travel+=stepLen;continue;}
-     float direct=day>0.?sunlight(p,h,massBase,rim,top):0.;
+     float direct=day>0.?sunlight(moving,h,massBase,rim,top):0.;
      float ambient=.11+.17*smoothstep(-.55,.85,h);
      float lit=ambient+direct*(day*.68+halo*(1.-density));
      float absorb=1.-exp(-density*stepLen*5.);
@@ -210,7 +213,7 @@ function cloudRelief(land) {
   return tex
 }
 let reliefId
-export function updateClouds(renderer, camera, sun, amount, land) {
+export function updateClouds(renderer, camera, sun, amount, land, windTime = 0) {
   if (reliefId !== land?.scene.uuid) {
     uniforms.foothills.value?.dispose()
     uniforms.foothills.value = null
@@ -230,6 +233,7 @@ export function updateClouds(renderer, camera, sun, amount, land) {
     w,
     h,
     bankField.value.uuid,
+    windTime,
     uniforms.uplift.value,
     ...bankRange.value,
     ...camera.position,
@@ -249,6 +253,7 @@ export function updateClouds(renderer, camera, sun, amount, land) {
   uniforms.unprojectRay.value.copy(matrix)
   uniforms.origin.value.copy(camera.position)
   uniforms.solar.value.copy(sun)
+  uniforms.drift.value.set(0.038, 0.004, -0.016).multiplyScalar(windTime)
   const start = Math.max(0, camera.position.length() - 24)
   range.set(start, 1 / (camera.position.length() + 24 - start))
   const target = renderer.getRenderTarget()

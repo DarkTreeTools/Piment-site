@@ -38,29 +38,102 @@ state.R.setPixelRatio(Math.min(devicePixelRatio, 2))
 
 state.S.add(new T.HemisphereLight(0xffffff, 0xb5caba, 1.8))
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
-// Trace streamlines in map coordinates once, then move the dashes on the GPU.
-// Smooth a longitudinal potential inside each broad channel. Only wet
-// neighbours exchange values, so islands and banks are insulating boundaries.
-let lastRendered = 0
-function setWaterTime() {
-  lastRendered = performance.now()
-  waveTime.value = reduceMotion.matches ? 0 : lastRendered * 0.001
+const fpsToggle = $('fpsToggle'),
+  meter = $('fpsMeter')
+let fpsTimer,
+  fpsStart,
+  frames = 0,
+  lastStamp
+function resetMeter() {
+  clearInterval(fpsTimer)
+  frames = 0
+  lastStamp = null
+  meter.textContent = '— FPS'
+  if (meter.hidden || document.hidden) return
+  fpsStart = performance.now()
+  fpsTimer = setInterval(() => {
+    const now = performance.now()
+    meter.textContent = Math.round((1000 * frames) / (now - fpsStart)) + ' FPS'
+    frames = 0
+    fpsStart = now
+  }, 1000)
 }
-let waterFrame
-function scheduleWater() {
-  if (!waterFrame && !document.hidden && !reduceMotion.matches && state.detailSpec?.land?.ink)
-    waterFrame = requestAnimationFrame(animateWater)
+fpsToggle.onclick = () => {
+  meter.hidden = !meter.hidden
+  fpsToggle.setAttribute('aria-pressed', String(!meter.hidden))
+  fpsToggle.textContent = meter.hidden ? 'Afficher les FPS' : 'Masquer les FPS'
+  resetMeter()
 }
-function animateWater() {
-  waterFrame = 0
-  scheduleWater()
-  if (document.hidden || reduceMotion.matches || frame || drag || performance.now() - lastRendered < 70)
-    return
-  if (!state.detailSpec?.land?.ink) return
-  setWaterTime()
-
+document.addEventListener('visibilitychange', resetMeter)
+function renderMap() {
   state.R.render(state.S, state.C)
+  if (meter.hidden || document.hidden) return
+  const stamp = document.timeline.currentTime
+  if (stamp !== lastStamp) frames++
+  lastStamp = stamp
 }
+const motion = $('cloudMotion'),
+  toggle = $('cloudToggle'),
+  wind = $('windSpeed')
+let enabled = !reduceMotion.matches
+let windTime = 0,
+  lastTick = 0,
+  lastRendered = 0,
+  ambientFrame = 0
+function movingClouds() {
+  return enabled && +wind.value > 0 && +$('cloudAmount').value > 0 && state.detailSpec?.land?.frame?.tracks
+}
+function refreshMotion() {
+  toggle.textContent = enabled ? 'Mettre en pause' : 'Reprendre'
+  toggle.setAttribute('aria-pressed', String(enabled))
+  $('windValue').textContent = wind.value.replace('.', ',') + '×'
+  lastTick = performance.now()
+  scheduleAmbient()
+}
+toggle.onclick = () => {
+  enabled = !enabled
+  refreshMotion()
+}
+wind.oninput = refreshMotion
+reduceMotion.addEventListener('change', () => {
+  enabled = !reduceMotion.matches
+  refreshMotion()
+})
+function updateTime() {
+  const now = performance.now()
+  if (lastTick && movingClouds() && !document.hidden)
+    windTime += Math.min(250, now - lastTick) * 0.001 * Number(wind.value)
+  lastTick = lastRendered = now
+  waveTime.value = reduceMotion.matches ? 0 : now * 0.001
+}
+function scheduleAmbient() {
+  if (
+    !ambientFrame &&
+    !document.hidden &&
+    (movingClouds() || (!reduceMotion.matches && state.detailSpec?.land?.ink))
+  )
+    ambientFrame = requestAnimationFrame(animateAmbient)
+}
+function refreshClouds() {
+  updateClouds(
+    state.R,
+    state.C,
+    state.S.userData.airSun.value,
+    +$('cloudAmount').value / 100,
+    state.detailSpec?.land,
+    windTime,
+  )
+}
+// Une seule boucle pour l'eau et les nuages. La navigation garde sa cadence normale.
+function animateAmbient() {
+  ambientFrame = 0
+  scheduleAmbient()
+  if (!ambientFrame || frame || drag || performance.now() - lastRendered < 65) return
+  updateTime()
+  if (movingClouds()) refreshClouds()
+  renderMap()
+}
+refreshMotion()
 
 // Periodic wave slopes and a broken crest mask, shared by every route.
 function add(g, c, p) {
@@ -333,8 +406,8 @@ function fieldOfView(zoom) {
   return 10 + 14 * (1 - Math.pow(Math.max(zoom, 1), -0.57))
 }
 function draw() {
-  scheduleWater()
-  setWaterTime()
+  scheduleAmbient()
+  updateTime()
   let w = M.clientWidth,
     h = M.clientHeight,
     f = roadBase() / state.zoom
@@ -352,7 +425,7 @@ function draw() {
   state.C.fov = fieldOfView(state.zoom)
 
   aoToggle.hidden = !state.detailSpec?.land
-  guides.hidden = aoToggle.hidden
+  motion.hidden = guides.hidden = aoToggle.hidden
   const margin = +$('clearRadius').value
   $('fadeWidth').max = Math.min(20, 60 - margin)
   updateBank(state.detailSpec?.land, margin, +$('fadeWidth').value)
@@ -375,19 +448,13 @@ function draw() {
   alignMapShadows(focusHeight, f)
   atmosphere(state.S, focusHeight)
   if (!state.custom) {
-    state.R.render(state.S, state.C)
+    renderMap()
     pen.clearRect(0, 0, w, h)
     for (const id of ['start', 'peak']) $(id).style.visibility = 'hidden'
     return
   }
   state.C.updateMatrixWorld()
-  updateClouds(
-    state.R,
-    state.C,
-    state.S.userData.airSun.value,
-    +$('cloudAmount').value / 100,
-    state.detailSpec?.land,
-  )
+  refreshClouds()
   updateSectors(state.detailSpec?.land, state.C, state.R.shadowMap.needsUpdate)
   const proj = new T.Matrix4().multiplyMatrices(state.C.projectionMatrix, state.C.matrixWorldInverse),
     v = new V()
@@ -423,7 +490,7 @@ function draw() {
   updateRoad(w, h, f, screenPaths)
   if (guides.open && !guides.hidden) drawGuides(state.detailSpec.land, project)
   updateHorizons(state.R, state.S, state.C, state.detailSpec?.land)
-  state.R.render(state.S, state.C)
+  renderMap()
   let [mx, my] = project(mapPoint(state.activePoint || state.pts[0]))
   if (v.z >= -1 && v.z <= 1) {
     pen.beginPath()
@@ -654,8 +721,12 @@ M.addEventListener('pointerdown', e => {
 for (let type of ['pointerdown', 'pointermove', 'pointerup', 'dblclick', 'wheel'])
   expandBtn.addEventListener(type, e => e.stopPropagation())
 
-document.addEventListener('visibilitychange', scheduleWater)
-reduceMotion.addEventListener('change', scheduleWater)
+document.addEventListener('visibilitychange', () => {
+  cancelAnimationFrame(ambientFrame)
+  ambientFrame = 0
+  lastTick = performance.now()
+  scheduleAmbient()
+})
 reduceMotion.addEventListener('change', queueDraw)
 window.onresize = () => {
   pendingZoom = null

@@ -1,3 +1,15 @@
+#fpsMeter {
+  position: fixed;
+  bottom: max(6px, env(safe-area-inset-bottom));
+  left: 10px;
+  z-index: 1000;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: #132e33ed;
+  color: #baffd7;
+  font: bold 14px/1.3 monospace;
+  pointer-events: none;
+}
 #buildVersion {
   position: fixed;
   right: 10px;
@@ -275,6 +287,8 @@ nav summary {
 #reliefChoices b {
   margin-right: auto;
 }
+#fpsToggle,
+#cloudToggle,
 #aoToggle {
   margin: 3px 9px;
   width: calc(100% - 18px);
@@ -282,6 +296,8 @@ nav summary {
 #aoToggle[hidden] {
   display: none;
 }
+#fpsToggle,
+#cloudToggle,
 #aoToggle,
 #reliefChoices button {
   background: #edf3ee;
@@ -289,11 +305,15 @@ nav summary {
   padding: 6px 12px;
   font-size: 14px;
 }
+#fpsToggle[aria-pressed='true'],
+#cloudToggle[aria-pressed='true'],
 #aoToggle[aria-pressed='true'],
 #reliefChoices button[aria-pressed='true'] {
   background: #165b50;
   color: white;
 }
+#fpsToggle:hover,
+#cloudToggle:hover,
 #aoToggle:hover,
 #reliefChoices button:hover {
   box-shadow: inset 0 0 0 2px #498878;
@@ -503,12 +523,14 @@ body.immersive #expand:is(:hover, :focus-visible, .showExit) {
 body.immersive #exportMap {
   display: none;
 }
+#windSpeed,
 #fadeGuides input {
   display: block;
   width: 100%;
   accent-color: currentColor;
   color: inherit;
 }
+#windValue,
 #fadeGuides output {
   font-weight: 700;
 }
