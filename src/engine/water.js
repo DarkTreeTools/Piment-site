@@ -555,7 +555,20 @@ function waterMaterial(sea = false, waterData = null) {
  bottom=mix(bottom,silt,max(-bed.y,0.)*(.6+.36*brush));
  bottom=mix(bottom,sand,clamp(max(bed.y,0.)*.88+deposit*(.83+.46*bed.y),0.,1.));
  // Diluted pigment trails beyond the shelf. Keep clear blue channels between them.
- float plume=bloom*(1.-smoothstep(.04,.32,vColor.r))*(.15+.45*thread);
+ float suspended=thread;
+ if(channel && vColor.r<.32){
+   // Advect only suspended ink at ~6% of the normal-map drift speed.
+   // Each layer resets while invisible so bends never accumulate shear.
+   vec2 age=fract(waveTime*vec2(1./48.)+vec2(0.,.5));
+   vec2 travel=(age-.5)*.115;
+   vec2 pattern=vec2(dot(xz,vec2(23.,-11.)),dot(xz,vec2(9.,26.)));
+   vec2 speed=vec2(dot(velocity,vec2(23.,-11.)),dot(velocity,vec2(9.,26.)));
+   vec2 trails=sin(pattern-speed*travel+curl*1.45+warp.yx*5.);
+   float inkFlow=mix(trails.x,trails.y,smoothstep(0.,1.,abs(2.*age.x-1.)));
+   float moving=smoothstep(.015,.18,length(velocity))*riverMask;
+   suspended=mix(thread,.5+.5*inkFlow,.58*moving);
+ }
+ float plume=bloom*(1.-smoothstep(.04,.32,vColor.r))*(.15+.45*suspended);
  vec3 hazeInk=mix(vec3(.042,.236,.232),vec3(.34,.267,.155),deposit);
  vec3 pigment=mix(basin,hazeInk,plume);
  pigment=mix(pigment,bottom,shelf*(.64+.29*brush));
