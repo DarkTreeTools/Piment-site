@@ -131,7 +131,7 @@ function channelPotential(nx, nz, types, dir, field, speed, rates, reaches) {
   return { solved, ms: performance.now() - start }
 }
 
-function riverInk(nx, nz, types, dir, rates, reaches = [], cellMetres = 1) {
+function riverInk(nx, nz, types, dir, rates, reaches = [], cover = []) {
   if (!types.includes(2)) return null
   const size = 8,
     c = createCanvas()
@@ -307,30 +307,35 @@ function riverInk(nx, nz, types, dir, rates, reaches = [], cellMetres = 1) {
   let tex = new T.CanvasTexture(c)
   tex.flipY = false
   tex.anisotropy = 2
-  // Estimate cross-stream width once. Store it in the current map's unused B
-  // channel (10 m per unit), smoothed with the same kernel as velocity.
-  const widths = new Uint8Array(N)
-  const limit = Math.min(64, Math.ceil(2550 / cellMetres))
+  // Art direction only: estimate a continuous river palette from the banks.
+  // A broad channel has less bank influence and keeps its deep blue centre.
+  const hue = new Float32Array(N), load = new Float32Array(N)
   for (const i of ids) {
-    const x = (i % nx) + .5, y = Math.floor(i / nx) + .5
-    const u = field[2 * i], v = field[2 * i + 1]
-    if (u * u + v * v < .01) continue
-    let width = 1
-    for (const sign of [-1, 1]) {
-      for (let step = 1; step <= limit; step++) {
-        if (types[cell(x - sign * step * v, y + sign * step * u)] !== 2) break
-        width++
+    const x = i % nx, y = Math.floor(i / nx)
+    let tint = 0, dye = 0, mass = 5
+    for (let b = -3; b <= 3; b++)
+      for (let a = -3; a <= 3; a++) {
+        const kind = cover[cell(x + a, y + b)]
+        if (!kind || kind === 1) continue
+        const weight = 1 / (1 + .25 * (a * a + b * b))
+        mass += weight
+        if (kind === 2 || kind === 5) tint -= weight
+        if (kind === 7 || kind === 8 || kind === 10) tint += weight
+        if (kind === 4 || kind === 9) dye += weight
+        else if (kind === 3 || kind === 6) dye += .28 * weight
       }
-    }
-    widths[i] = Math.min(255, Math.round(width * cellMetres / 10))
+    hue[i] = tint / mass
+    load[i] = dye / mass
   }
+  // RG velocity, B forest-to-mineral tint, A suspended pigment concentration.
   const pixels = new Uint8Array(N * 4)
   for (let i = 0; i < N; i++) {
     let x = i % nx,
       y = Math.floor(i / nx),
       u = 0,
       v = 0,
-      widthSum = 0,
+      tint = 0,
+      dye = 0,
       total = 0
     for (let b = -2; b <= 2; b++)
       for (let a = -2; a <= 2; a++) {
@@ -339,14 +344,15 @@ function riverInk(nx, nz, types, dir, rates, reaches = [], cellMetres = 1) {
         let w = (3 - Math.abs(a)) * (3 - Math.abs(b))
         u += field[2 * q] * w * speedMap[q]
         v += field[2 * q + 1] * w * speedMap[q]
-        widthSum += widths[q] * w
+        tint += hue[q] * w
+        dye += load[q] * w
         total += w
       }
     let k = 105 / Math.max(total, 1)
     pixels[i * 4] = 128 + Math.round(u * k)
     pixels[i * 4 + 1] = 128 + Math.round(v * k)
-    pixels[i * 4 + 2] = Math.round(widthSum / Math.max(total, 1))
-    pixels[i * 4 + 3] = 255
+    pixels[i * 4 + 2] = 128 + Math.round(127 * tint / Math.max(total, 1))
+    pixels[i * 4 + 3] = Math.round(255 * dye / Math.max(total, 1))
   }
   const current = new T.DataTexture(pixels, nx, nz)
   current.minFilter = current.magFilter = T.LinearFilter
@@ -385,7 +391,7 @@ vec3 waterEffect(vec2 p,vec3 info,vec2 world){
  float t=waveTime*1.32;
  float crest=dot(phase,vec2(cos(t),sin(t)));
  // Vary the visible crest length without changing the current speed.
- float lines=smoothstep(.02,.46,crest+mix(-.28,.12,ink.b))*ink.a*.72;
+ float lines=smoothstep(.02,.46,crest+mix(-.28,.12,ink.b))*ink.a;
  vec3 current=vec3(-.018,.004,.062)+vec3(.25,.37,.41)*lines;
  return mix(info.x<.5?ripples(p*.82)*.86:vec3(0.),current,river);
 }
@@ -491,7 +497,7 @@ function waterMaterial(sea = false, waterData = null) {
  float waterSunlight=1.;
  // Crossfade two advected normals so bends never stretch the pattern indefinitely.
  vec2 streamUV=lakePos.xz*riverUV.xy+riverUV.zw;
- vec3 flowSample=texture2D(currentMap,streamUV).rgb;
+ vec4 flowSample=texture2D(currentMap,streamUV);
  vec2 velocity=(flowSample.rg*255.-128.)/105.;
  float riverMask=1.-smoothstep(.12,.42,abs(waterInfo.x-2.));
  float phase=fract(waveTime*.155),offsetPhase=fract(phase+.5);
@@ -542,72 +548,43 @@ function waterMaterial(sea = false, waterData = null) {
  // Reserve the direct highlight for the narrower solar lobe below.
  outgoingLight=max(vec3(0.),outgoingLight-.88*reflectedLight.directSpecular);
  #ifdef USE_COLOR
- // Fold the same map-space wash twice. The shore distance (km) stretches
- // the folds into ribbons around bends and islands, without a moving UV seam.
- vec2 bed=waterInfo.yz;
- vec2 poolUV=xz+warp*1.65+tilt*.29;
- vec2 curl=sin(mat2(6.7,-4.3,3.2,7.9)*poolUV+warp.yx*6.);
- vec2 folded=poolUV+curl*.108;
- float tide=dot(folded,vec2(5.7,-3.4))+curl.y*.85;
- float eddy=.5+.5*sin(tide+2.1*warp.x);
- // Distance controls dilution only. Never repeat bands along the shoreline.
- float vein=dot(folded,vec2(-4.7,8.1))+tide*.35+curl.x*.82;
- float filament=vein+1.2*sin(vein*.72+curl.y);
- float thread=.5+.5*sin(filament)*(1.-smoothstep(.65,2.7,fwidth(filament)));
- float bloom=smoothstep(.27,.88,.54*eddy+.28*wash+.18*thread);
- float channelWidth=max(.045,flowSample.b*2.55);
- float shelfWidth=mix(mix(.038,.158,bloom),
-   min(.32,channelWidth*.28)*mix(.23,1.,bloom),riverClass);
- float shelf=1.-smoothstep(.0,shelfWidth,vColor.r);
- float bankEdge=1.-smoothstep(0.,.28,vColor.g-1.);
+ // Deep water. Broad channels retain indigo, forest streams lean towards
+ // jade, rocky and snow-fed channels towards a clearer glacial turquoise.
  float offshore=smoothstep(.035,.48,vColor.r);
  float cloudVeil=clamp(1.-waterSunlight,0.,1.);
- vec3 basin=mix(vec3(.005,.053,.123),vec3(.009,.11,.154),wash);
+ float tintKey=(flowSample.b*255.-128.)/127.*riverClass;
+ vec3 basin=mix(vec3(.005,.048,.114),vec3(.009,.091,.145),wash);
  basin=mix(basin,vec3(.004,.033,.083),offshore*.78);
- basin=mix(basin,vec3(.009,.081,.098),riverClass*.48);
- vec3 jade=mix(vec3(.021,.143,.151),vec3(.076,.29,.238),wash);
- // Cool jade between patches of olive, warm umber and sunlit sand.
- float brush=smoothstep(.2,.84,.6*eddy+.4*thread);
- vec3 weeds=mix(vec3(.014,.108,.087),vec3(.102,.164,.052),brush);
- vec3 bottom=mix(jade,weeds,max(bed.x,0.)*(.48+.5*brush));
- bottom=mix(bottom,vec3(.089,.138,.159),max(-bed.x,0.));
- vec3 silt=mix(vec3(.095,.067,.036),vec3(.31,.155,.069),brush);
- vec3 sand=mix(vec3(.192,.106,.054),vec3(.42,.30,.154),thread);
- float mineral=1.-.7*abs(bed.x);
- float deposit=smoothstep(.67,.98,.58*eddy+.25*thread+.17*wash)*mineral;
- bottom=mix(bottom,silt,max(-bed.y,0.)*(.6+.36*brush));
- bottom=mix(bottom,sand,clamp(max(bed.y,0.)*.88+deposit*(.83+.46*bed.y),0.,1.));
- // Diluted pigment trails beyond the shelf. Keep clear blue channels between them.
- float suspended=thread;
- float plume=bloom*(1.-smoothstep(.04,.32,vColor.r))*(.15+.45*suspended);
- if(channel){
-   plume=0.;
-   if(vColor.r<channelWidth*.49){
-     // Move the envelope and its fine streaks together. Reset each layer
-     // only at zero weight, keeping the sand and vegetation stationary.
-     vec2 age=fract(waveTime/48.+vec2(0.,.5));
-     vec2 travel=(age-.5)*.575;
-     vec2 a=xz-velocity*travel.x;
-     vec2 b=xz-velocity*travel.y;
-     vec2 fold=sin(vec2(dot(a,vec2(6.,9.)),dot(b,vec2(-8.,5.)))+warp*3.);
-     vec2 phaseInk=vec2(dot(a,vec2(14.,-8.)),dot(b,vec2(10.,15.)))+fold*1.35;
-     vec2 trails=.5+.34*sin(phaseInk)+.16*sin(phaseInk*2.3+fold);
-     float moving=smoothstep(.015,.18,length(velocity));
-     float blendInk=smoothstep(0.,1.,abs(2.*age.x-1.));
-     suspended=mix(thread,mix(trails.x,trails.y,blendInk),moving);
-     float density=smoothstep(.14,.87,.53*suspended+.47*bloom);
-     float bankMix=1.-smoothstep(.0,.49,vColor.r/channelWidth);
-     plume=bankMix*(.08+.71*density);
-   }
- }
- vec3 hazeInk=mix(vec3(.018,.256,.253),vec3(.16,.187,.134),deposit*.48);
- vec3 pigment=mix(basin,hazeInk,plume);
- pigment=mix(pigment,bottom,shelf*(.64+.29*brush));
- pigment+=vec3(.04,.034,.017)*bankEdge*wash*waterSunlight;
+ basin=mix(basin,vec3(.009,.094,.074),max(-tintKey,0.));
+ basin=mix(basin,vec3(.025,.159,.186),max(tintKey,0.));
+
+ // Shallows. Fixed washes in map space, with only a small refractive shift.
+ // The shelf follows real bank steepness, independently of current speed.
+ vec2 bed=waterInfo.yz;
+ vec2 under=xz+warp*1.32+tilt*.16;
+ vec2 swirls=sin(mat2(5.7,-3.9,3.2,6.7)*under+warp.yx*4.);
+ float brush=smoothstep(-.85,.86,swirls.x*.61+swirls.y*.39);
+ float shelfWidth=mix(.052,.144,wash)*mix(1.,.19,vColor.b)*(1.+.38*max(bed.y,0.));
+ float shelf=1.-smoothstep(0.,shelfWidth,vColor.r);
+ vec3 bottom=mix(vec3(.025,.135,.146),vec3(.087,.279,.225),brush);
+ vec3 weeds=mix(vec3(.016,.097,.074),vec3(.096,.153,.05),brush);
+ bottom=mix(bottom,weeds,max(bed.x,0.)*(.54+.42*brush));
+ bottom=mix(bottom,vec3(.082,.124,.142),max(-bed.x,0.));
+ vec3 mud=mix(vec3(.072,.061,.038),vec3(.21,.129,.068),brush);
+ vec3 sand=mix(vec3(.25,.151,.071),vec3(.48,.339,.184),brush);
+ bottom=mix(bottom,mud,max(-bed.y,0.)*.86);
+ bottom=mix(bottom,sand,max(bed.y,0.)*.91);
+ vec3 pigment=mix(basin,bottom,shelf*(.59+.27*wash));
+
+ // Suspended dye: a separate concentration field, independent of bed depth.
+ // Existing advected normals lightly break up the wash without long streaks.
+ float dyeLoad=flowSample.a*riverClass;
+ float concentration=dyeLoad*clamp(.61+.32*swell.x+.24*swell.y,.44,.76);
+ vec3 dyeColor=mix(vec3(.092,.093,.056),vec3(.214,.125,.058),dyeLoad);
+ pigment=mix(pigment,dyeColor,concentration);
  pigment*=waterDay*(1.-.42*cloudVeil);
- // Preserve direct lighting, local shadows and the fine lines of current.
  outgoingLight*=mix(vec3(.46,.61,.7),vec3(.13,.22,.35),offshore);
- outgoingLight=mix(outgoingLight,pigment,mix(.58,.76,offshore)-.16*riverClass+.19*shelf);
+ outgoingLight=mix(outgoingLight,pigment,.58+.18*offshore+.17*shelf-.06*riverClass);
  // Reflect the sky gradient in view space, using the existing wave normals.
  vec3 skyRay=reflect(-waterView,waveUp);
  float skyHeight=clamp(dot(skyRay,viewMatrix[1].xyz),0.,1.);
