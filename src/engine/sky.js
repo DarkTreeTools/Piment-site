@@ -91,6 +91,7 @@ function createDome() {
  gl_FragColor=vec4(mix(base,sky,smoothstep(-.42,.03,d.y)),1.);
  if(bankRange.y>0.) gl_FragColor.rgb=mix(bankColor(d,solarDir),gl_FragColor.rgb,smoothstep(.01,.21,d.y));
  if(bankRange.y>0. && cloudAmount>0.) gl_FragColor.rgb=cloudSea(gl_FragColor.rgb,d,solarDir);
+ if(bankRange.y>0. && cloudAmount>0.) gl_FragColor.rgb=seaHorizon(gl_FragColor.rgb,d,solarDir,light,disc,above);
  gl_FragColor.rgb=overcast(gl_FragColor.rgb,bankColor(d,solarDir),1.e5);
  #include <colorspace_fragment>
  }`,

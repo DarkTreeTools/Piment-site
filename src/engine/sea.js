@@ -75,4 +75,26 @@ vec3 cloudSea(vec3 background, vec3 d, vec3 sun){
   vec3 sea=tint*vec3(.34,.40,.51)+max(.04,light)*cloudSunTint*(tint+.47*tint.b);
   return mix(background,sea,cloudAmount*blend);
 }
+
+// Le trajet dans la brume s'allonge à mesure que le regard approche de l'horizontale.
+// Garder intactes les vues plongeantes et les volumes proches.
+vec3 seaHorizon(vec3 color,vec3 d,vec3 sun,vec3 sunLight,float disc,float above){
+  float grazing=1.-smoothstep(.0,.36,abs(d.y));
+  if(grazing<=0.)return color;
+  float day=smoothstep(-.12,.16,sun.y);
+  float dusk=smoothstep(-.17,-.01,sun.y)*(1.-smoothstep(.02,.38,sun.y));
+  float alignment=max(0.,dot(d.xz,sun.xz));
+  float facing=alignment*alignment;
+  facing*=facing;
+  float air=1./(1.+92.*d.y*d.y);
+  vec3 veil=mix(vec3(.013,.023,.052),vec3(.69,.97,1.46),day);
+  veil=mix(veil,mix(vec3(.58,.43,.62),vec3(1.62,.68,.31),facing),.82*dusk);
+  vec3 result=mix(color,veil,air*.81);
+  // Reflet diffus sur le dessus des nuages et lumière directe au ras du ciel.
+  float glint=facing*facing/(1.+35.*(1.-alignment));
+  vec3 glow=mix(vec3(1.,.92,.76),vec3(1.,.48,.18),dusk);
+  result+=glow*(.18*facing+1.1*glint)*smoothstep(-.09,.015,sun.y)*air;
+  result+=above*disc*(1.-smoothstep(.01,.21,d.y))*sunLight*vec3(1.6,1.15,.63);
+  return mix(color,result,grazing*cloudAmount);
+}
 `
