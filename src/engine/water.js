@@ -533,7 +533,16 @@ function waterMaterial(sea = false, waterData = null) {
  basin=mix(basin,vec3(.004,.033,.083),offshore*.78);
  basin=mix(basin,vec3(.009,.081,.098),riverClass*.48);
  vec3 jade=mix(vec3(.021,.143,.151),vec3(.076,.29,.238),wash);
- vec3 pigment=mix(basin,jade,shelf*(.25+.62*wash));
+ // Broken washes on the bed: warp stays anchored, tilt refracts the edges.
+ float brush=smoothstep(-.12,.12,warp.y-.54*warp.x+tilt.x*1.8+tilt.y);
+ vec2 bed=waterInfo.yz;
+ vec3 weeds=mix(vec3(.014,.108,.087),vec3(.102,.164,.052),brush);
+ vec3 bottom=mix(jade,weeds,max(bed.x,0.)*(.48+.5*brush));
+ bottom=mix(bottom,vec3(.089,.138,.159),max(-bed.x,0.));
+ vec3 silt=mix(vec3(.067,.076,.042),vec3(.175,.132,.068),brush);
+ bottom=mix(bottom,silt,max(-bed.y,0.)*.82);
+ bottom=mix(bottom,vec3(.35,.292,.158),max(bed.y,0.)*(.55+.4*brush));
+ vec3 pigment=mix(basin,bottom,shelf*(.48+.39*wash));
  pigment+=vec3(.08,.063,.028)*bankEdge*wash*waterSunlight;
  pigment*=waterDay*(1.-.42*cloudVeil);
  // Preserve direct lighting, local shadows and the fine lines of current.

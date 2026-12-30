@@ -889,10 +889,14 @@ async function buildLand(
     }
     // Two-pass distance to land in metres. Map edges are not shores.
     const offshore = new Float32Array(N),
+      shoreSource = new Int32Array(N),
       stepX = mapWidth / (cols - 1) / metre,
       stepZ = mapDepth / (rows - 1) / metre,
       diag = Math.hypot(stepX, stepZ)
-    for (let k = 0; k < N; k++) if (coverage[k] > 0.345) offshore[k] = 2000
+    for (let k = 0; k < N; k++) {
+      if (coverage[k] > 0.345) offshore[k] = 2000
+      shoreSource[k] = k
+    }
     for (let dir of [1, -1]) {
       for (let k = dir === 1 ? 0 : N - 1; k >= 0 && k < N; k += dir) {
         if (!offshore[k]) continue
@@ -900,16 +904,56 @@ async function buildLand(
           b = k - dir * cols,
           left = dir === 1 ? x > 0 : x < cols - 1,
           right = dir === 1 ? x < cols - 1 : x > 0
-        let t = left ? Math.min(offshore[k], offshore[k - dir] + stepX) : offshore[k]
-        if (b >= 0 && b < N)
-          t = Math.min(
-            t,
-            offshore[b] + stepZ,
-            left ? offshore[b - dir] + diag : 2000,
-            right ? offshore[b + dir] + diag : 2000,
-          )
+        // Keep the source bank of the winning distance, including diagonals.
+        let t = offshore[k], source = k
+        if (left && offshore[k - dir] + stepX < t) {
+          source = k - dir
+          t = offshore[source] + stepX
+        }
+        if (b >= 0 && b < N) {
+          if (offshore[b] + stepZ < t) {
+            source = b
+            t = offshore[b] + stepZ
+          }
+          if (left && offshore[b - dir] + diag < t) {
+            source = b - dir
+            t = offshore[source] + diag
+          }
+          if (right && offshore[b + dir] + diag < t) {
+            source = b + dir
+            t = offshore[source] + diag
+          }
+        }
+        shoreSource[k] = shoreSource[source]
         offshore[k] = t
       }
+    }
+    // Signed washes: vegetation vs stone, sand vs silt. Average adjacent
+    // land cells only, as the fine shoreline can cut across a coarse water cell.
+    const green = new Int8Array(N), sediment = new Int8Array(N)
+    const plants = [0, 0, 38, 58, -100, 45, 82, 100, 5, -8, -88, 0, -48, -70, 85, 64, 76]
+    const earth = [0, 0, 25, 8, 0, -95, -65, -42, -100, 100, 8, 0, 0, 0, -12, -20, -16]
+    for (let k = 0; k < N; k++) {
+      if (offshore[k] > 160 || (!offshore[k] && !coverage[k])) continue
+      const q = shoreSource[k]
+      if (!offshore[q] && !green[q] && !sediment[q]) {
+        const x = (q % cols) / 2, z = Math.floor(q / cols) / 2
+        let g = 0, s = 0, weight = 0
+        for (let j = Math.max(0, Math.floor(z)-1); j <= Math.min(nz-1, Math.floor(z)+1); j++)
+          for (let i = Math.max(0, Math.floor(x)-1); i <= Math.min(nx-1, Math.floor(x)+1); i++) {
+            const index = j * nx + i, cover = coverMap[index]
+            if (cover === 1) continue
+            const h = habitatIds[index]
+            const w = 1 / (.25 + (i+.5-x)**2 + (j+.5-z)**2)
+            g += w * (h ? plants[h] : cover === 3 ? -55 : 0)
+            s += w * (h ? earth[h] : cover === 4 ? -52 : 0)
+            weight += w
+          }
+        green[q] = Math.round(g / (weight || 1))
+        sediment[q] = Math.round(s / (weight || 1))
+      }
+      green[k] = green[q]
+      sediment[k] = sediment[q]
     }
     const shoreIndices = []
     function bankVertex(p) {
@@ -945,7 +989,7 @@ async function buildLand(
           h -= Math.max(0, h - ceiling) * (1 - t * t * (3 - 2 * t))
         }
       }
-      return { x: p.x, z: p.z, y: p.y, h, dist, id, seaM: at(offshore) }
+      return { x: p.x, z: p.z, y: p.y, h, dist, id, seaM: at(offshore), green: at(green), sediment: at(sediment) }
     }
     function bankFace(poly, color) {
       if (poly.length < 3) return
@@ -964,6 +1008,8 @@ async function buildLand(
               h: mix('h'),
               y: mix('y'),
               dist: threshold,
+              green: mix('green'),
+              sediment: mix('sediment'),
               id: a.id >= 0 ? a.id : b.id,
             }
             dry.push(q)
@@ -983,7 +1029,7 @@ async function buildLand(
               lake.push(p.x, p.h, p.z)
               // Reuse the existing colour buffer to interpolate the bank field.
               tones.push((p.seaM || 0) / 1000, 1 + Math.max(0, p.dist), 1)
-              flow.push(waterTypes[id], directions[2 * id], directions[2 * id + 1])
+              flow.push(waterTypes[id], p.green * .01, p.sediment * .01)
             }
       }
       if (dry.length < 3) return
