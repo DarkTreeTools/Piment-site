@@ -36,6 +36,7 @@ async function buildLand(
   progress = () => {},
   timing,
   signal,
+  milestone = () => {},
 ) {
   const logIncident = incidentReporter()
   let { groups, valid } = parsed,
@@ -322,6 +323,7 @@ async function buildLand(
   })
   signal.throwIfAborted()
   tilesDone()
+  await milestone(50, 'Building the terrain')
   let nx = 2 * Math.round(mapWidth * 10),
     nz = 2 * Math.round(mapDepth * 10),
     heights = [],
@@ -573,6 +575,7 @@ async function buildLand(
   // Two samples per terrain edge. Keep the shoreline on its original shared edge.
 
   baseDone()
+  await milestone(62, 'Connecting roads and rivers')
   const roadsDone = timing.begin('Attente réseau routier et raccords')
   const { mapped, completeTiles } = await roadJob
   roadsDone()
@@ -1217,6 +1220,7 @@ async function buildLand(
     scene.add(water)
   }
 
+  await milestone(73, 'Planting trees and placing buildings')
   const indexDone = timing.begin('Index de pointage du terrain et de l’eau')
   indexSurface(hd)
   if (water) indexSurface(water)
@@ -1428,6 +1432,7 @@ async function buildLand(
     })
     miniBatch(forest, records, 0.045 * modelAssetScale)
   }
+  await milestone(83, 'Adding shadows and details')
   const forestDone = timing.begin('Arbres et maisons 3D')
   regional(trees)
   miniBatch(
