@@ -381,7 +381,13 @@ function draw() {
     return
   }
   state.C.updateMatrixWorld()
-  updateClouds(state.R, state.C, state.S.userData.airSun.value, +$('cloudAmount').value / 100)
+  updateClouds(
+    state.R,
+    state.C,
+    state.S.userData.airSun.value,
+    +$('cloudAmount').value / 100,
+    state.detailSpec?.land,
+  )
   updateSectors(state.detailSpec?.land, state.C, state.R.shadowMap.needsUpdate)
   const proj = new T.Matrix4().multiplyMatrices(state.C.projectionMatrix, state.C.matrixWorldInverse),
     v = new V()

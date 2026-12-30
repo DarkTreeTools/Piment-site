@@ -2,7 +2,7 @@ import { T } from './math.js'
 import { bankField, bankRange } from './bank.js'
 import { world } from '../config.js'
 
-// R = lumière intégrée, G = opacité, BA = intervalle occupé sur le rayon.
+// R = lumière intégrée, G = opacité, BA = intervalle pondéré par la lumière absorbée.
 // La profondeur exacte de chaque fragment reste disponible au compositing.
 const buffer = new T.WebGLRenderTarget(1, 1, { depthBuffer: false })
 const size = new T.Vector2()
@@ -21,7 +21,8 @@ vec3 overcast(vec3 base,vec3 tint,float distanceToSurface){
  if(cloudAmount<=0.)return base;
  vec4 layer=texture2D(cloudImage,gl_FragCoord.xy/cloudScreen);
  float z=(distanceToSurface-cloudInterval.x)*cloudInterval.y;
- float visible=smoothstep(layer.b, max(layer.b+.001,layer.a),z);
+ float feather=.08*cloudInterval.y;
+ float visible=smoothstep(layer.b-feather,layer.a+feather,z);
  return mix(base,tint*(.52+layer.r*1.43),cloudAmount*visible*layer.g);
 }
 `
@@ -31,6 +32,8 @@ const uniforms = {
   bankRange,
   cloudInterval: cloudUniforms.cloudInterval,
   volume: { value: null },
+  foothills: { value: null },
+  uplift: { value: 0 },
   origin: { value: new T.Vector3() },
   solar: { value: new T.Vector3() },
   unprojectRay: { value: new T.Matrix4() },
@@ -51,7 +54,8 @@ const quad = new T.Mesh(
     fragmentShader: `
  varying vec3 look;
  uniform highp sampler3D volume;
- uniform sampler2D bankField;
+ uniform sampler2D bankField,foothills;
+ uniform float uplift;
  uniform vec2 bankRange,cloudInterval;
  uniform vec3 origin,solar;
  const float span=${world.span.toFixed(2)};
@@ -66,39 +70,59 @@ const quad = new T.Mesh(
    vec3 d=normalize(look);
    float dy=abs(d.y)<.0001?.0001:d.y;
    float top=span*(.036+.31*bankRange.y);
-   vec2 slab=(vec2(-.18,top)-origin.y)/dy;
+   vec2 slab=(vec2(-top,top+uplift)-origin.y)/dy;
    float lo=max(cloudInterval.x,min(slab.x,slab.y));
    float hi=min(cloudInterval.x+1./cloudInterval.y,max(slab.x,slab.y));
    gl_FragColor=vec4(.4,0.,0.,0.);
    if(hi<=lo)return;
-   float stepLen=(hi-lo)/16.;
-   float trans=1.,light=0.,first=hi,last=lo;
-   for(int i=0;i<16;i++){
-     float travel=lo+(float(i)+.5)*stepLen;
+   // Fixer le pas dans le monde pour éviter les tranches étirées à l'horizon.
+   float stepLen=clamp(top*.14,.095,.21);
+   float travel=lo+.5*min(stepLen,hi-lo);
+   float trans=1.,light=0.,center=0.,variance=0.,weight=0.;
+   for(int i=0;i<96;i++){
+     if(travel>=hi)break;
      vec3 p=origin+travel*d;
      vec2 uv=p.xz/(span*2.4)+.5;
-     vec3 f=texture2D(bankField,uv).rgb;
+     vec3 f=textureLod(bankField,uv,0.).rgb;
      // Au-delà du champ précalculé, prolonger la distance et non le dernier texel.
      float outside=length(uv-clamp(uv,0.,1.))*2.4;
      float dist=dot(f.rg,vec2(256.,1.)/257.)+outside;
      float t=(dist-bankRange.x)/bankRange.y;
-     if(t<0.||t>1.75)continue;
+     float gap=max(-t,t-1.75)*bankRange.y*span;
+     if(gap>0.){
+       travel+=max(stepLen,.68*gap);
+       continue;
+     }
      float rim=smoothstep(0.,.38,t)*(1.-smoothstep(1.,1.75,t));
-     float h=p.y/top;
+     float base=textureLod(foothills,uv,0.).r*uplift;
+     float h=(p.y-base)/top;
+     if(abs(h)>=1.){
+       travel+=stepLen;
+       continue;
+     }
+     rim*=1.-smoothstep(.68,1.,abs(h));
      float n=shape(p);
      float mass=.38*min(t,1.)+.78*(f.b-.5)+1.55*(n-.5);
      float density=smoothstep(.03,.42,mass-.74*h*h)*rim;
-     if(density<.001)continue;
+     if(density<.001){travel+=stepLen;continue;}
      float shade=shape(p+.28*solar);
      float lit=clamp(.19+.55*h+1.85*(n-shade)+.18*(1.-density),.035,.97);
      float absorb=1.-exp(-density*stepLen*5.);
-     light+=trans*absorb*lit;
+     // Moyenne et variance incrémentales pour éviter les sauts du premier échantillon.
+     float w=trans*absorb;
+     weight+=w;
+     float delta=travel-center;
+     center+=delta*(w/weight);
+     variance+=w*delta*(travel-center);
+     light+=w*lit;
      trans*=1.-absorb;
-     first=min(first,travel-stepLen*.5);
-     last=travel+stepLen*.5;
      if(trans<.025)break;
+     travel+=stepLen;
    }
-   if(trans<1.)gl_FragColor=vec4(light/(1.-trans),1.-trans,(vec2(first,last)-cloudInterval.x)*cloudInterval.y);
+   if(weight>0.){
+     float spread=sqrt(max(0.,variance/weight)*4.+.25*stepLen*stepLen);
+     gl_FragColor=vec4(light/weight,weight,(center+vec2(-spread,spread)-cloudInterval.x)*cloudInterval.y);
+   }
  }`,
   }),
 )
@@ -120,9 +144,62 @@ function noise() {
   return tex
 }
 
-export function updateClouds(renderer, camera, sun, amount) {
+// Prolonger les altitudes au-delà du bord sans charger de nouvelles tuiles.
+// Une moyenne locale laisse les crêtes émerger et évite de copier chaque ravin.
+function cloudRelief(land) {
+  const n = 128,
+    width = 2.4 * world.span
+  let a = new Float32Array(n * n),
+    b = new Float32Array(n * n)
+  for (let i = 0; i < a.length; i++) {
+    const x = (((i % n) + 0.5) / n - 0.5) * width,
+      z = ((Math.floor(i / n) + 0.5) / n - 0.5) * width
+    const y = land.hd.userData.sample(x, z)
+    a[i] = Number.isFinite(y) ? Math.max(0, y) : -1
+  }
+  for (let pass = 0; pass < 18; pass++) {
+    for (let i = 0; i < a.length; i++) {
+      const x = i % n
+      let sum = 0,
+        count = 0
+      for (let dz = -n; dz <= n; dz += n) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (x + dx < 0 || x + dx >= n) continue
+          const y = a[i + dz + dx]
+          if (y >= 0) {
+            sum += y
+            count++
+          }
+        }
+      }
+      b[i] = count ? sum / count : -1
+    }
+    ;[a, b] = [b, a]
+  }
+  const peak = Math.max(0.001, ...a)
+  const tex = new T.DataTexture(
+    Uint8Array.from(a, y => Math.round((255 * Math.max(0, y)) / peak)),
+    n,
+    n,
+    T.RedFormat,
+  )
+  tex.minFilter = tex.magFilter = T.LinearFilter
+  tex.needsUpdate = true
+  tex.userData.peak = peak
+  return tex
+}
+let reliefId
+export function updateClouds(renderer, camera, sun, amount, land) {
+  if (reliefId !== land?.scene.uuid) {
+    uniforms.foothills.value?.dispose()
+    uniforms.foothills.value = null
+    reliefId = land?.scene.uuid
+    previous = ''
+  }
   cloudUniforms.cloudAmount.value = bankRange.value.y > 0 ? amount : 0
   if (!cloudUniforms.cloudAmount.value) return
+  uniforms.foothills.value ??= cloudRelief(land)
+  uniforms.uplift.value = uniforms.foothills.value.userData.peak * land.scene.scale.y
   renderer.getDrawingBufferSize(size)
   const scale = Math.min(0.5, 1280 / Math.max(size.x, size.y))
   const w = Math.max(1, Math.round(size.x * scale)),
@@ -132,12 +209,18 @@ export function updateClouds(renderer, camera, sun, amount) {
     w,
     h,
     bankField.value.uuid,
+    uniforms.uplift.value,
     ...bankRange.value,
     ...camera.position,
     ...matrix.elements,
     ...sun,
   ].join(',')
   if (key === previous) return
+  if (
+    renderer.extensions.has('EXT_color_buffer_float') ||
+    renderer.extensions.has('EXT_color_buffer_half_float')
+  )
+    buffer.texture.type = T.HalfFloatType
   buffer.setSize(w, h)
   uniforms.volume.value ??= noise()
   uniforms.unprojectRay.value.copy(matrix)
