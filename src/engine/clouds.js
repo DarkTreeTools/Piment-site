@@ -13,16 +13,20 @@ export const cloudUniforms = {
   cloudInterval: { value: range },
   cloudAmount: { value: 0 },
   seaDrift: { value: new T.Vector2() },
+  shadowPlane: { value: new T.Vector4() },
+  shadowAtlas: { value: new T.Vector4() },
   cloudSunTint: { value: new T.Vector3(1, 1, 1) },
 }
 export const cloudGLSL = `
 uniform sampler2D cloudImage;
 uniform vec2 cloudScreen,cloudInterval;
+uniform vec4 shadowAtlas;
 uniform float cloudAmount;
 uniform vec3 cloudSunTint;
 vec3 overcast(vec3 base,vec3 tint,float distanceToSurface){
  if(cloudAmount<=0.)return base;
- vec4 layer=texture2D(cloudImage,gl_FragCoord.xy/cloudScreen);
+ vec2 coord=min(gl_FragCoord.xy/cloudScreen*shadowAtlas.xy,shadowAtlas.xy-.5/vec2(textureSize(cloudImage,0)));
+ vec4 layer=texture2D(cloudImage,coord);
  float z=(distanceToSurface-cloudInterval.x)*cloudInterval.y;
  float feather=.08*cloudInterval.y;
  float visible=smoothstep(layer.b-feather,layer.a+feather,z);
@@ -52,13 +56,16 @@ const quad = new T.Mesh(
     depthWrite: false,
     vertexShader: `
  uniform mat4 unprojectRay;
+ varying vec2 groundUV;
  varying vec3 look;
  void main(){
+  groundUV=uv;
   look=(unprojectRay*vec4(position.xy,1.,1.)).xyz;
   gl_Position=vec4(position.xy,0.,1.);
  }`,
     fragmentShader: `
  varying vec3 look;
+ varying vec2 groundUV;
  uniform highp sampler3D volume;
  uniform sampler2D bankField,foothills;
  uniform float uplift;
@@ -84,7 +91,35 @@ const quad = new T.Mesh(
    float c=texture(volume,(q*6.8+.45*b-drift.zxy*1.6)/32.).r;
    return .54*a+.31*b+.15*c;
  }
+ // Depuis le relief lissé, sonder le même volume que la caméra, vers le soleil.
+ vec4 contourShadow(){
+   float top=span*(.036+.31*bankRange.y);
+   float floorY=textureLod(foothills,groundUV,0.).r*uplift;
+   vec2 xz=(groundUV-.5)*span*2.4;
+   float depth=0.;
+   float reach=min(8.,(top+uplift-floorY)/max(.12,solar.y));
+   float stride=reach/16.;
+   for(int j=0;j<16;j++){
+     vec3 p=vec3(xz.x,floorY,xz.y)+solar*((float(j)+.5)*stride);
+     vec2 uv=p.xz/(span*2.4)+.5;
+     vec3 f=textureLod(bankField,uv,0.).rgb;
+     float radius=dot(f.rg,vec2(256.,1.)/257.)+length(uv-clamp(uv,0.,1.))*2.4;
+     float t=(radius-bankRange.x)/bankRange.y;
+     if(t<0.||t>1.75)continue;
+     float h=(p.y-textureLod(foothills,uv,0.).r*uplift)/top;
+     if(abs(h)>=1.)continue;
+     float rim=smoothstep(0.,.38,t)*(1.-smoothstep(1.,1.75,t))*(1.-smoothstep(.68,1.,abs(h)));
+     float mass=.38*min(t,1.)+.78*(f.b-.5)+1.55*(shape(p-drift)-.5);
+     depth+=smoothstep(.03,.42,mass-.74*h*h)*rim*stride;
+     if(depth>2.)break;
+   }
+   return vec4(1.-exp(-depth*2.4),floorY/max(.001,uplift),0.,1.);
+ }
  void main(){
+   #ifdef CAST_BANK
+   gl_FragColor=contourShadow();
+   return;
+   #endif
    vec3 d=normalize(look);
    float dy=abs(d.y)<.0001?.0001:d.y;
    float top=span*(.036+.31*bankRange.y);
@@ -152,6 +187,19 @@ const quad = new T.Mesh(
   }),
 )
 quad.frustumCulled = false
+const shadowQuad = new T.Mesh(
+  quad.geometry,
+  new T.ShaderMaterial({
+    uniforms,
+    defines: { CAST_BANK: 1 },
+    vertexShader: quad.material.vertexShader,
+    fragmentShader: quad.material.fragmentShader,
+    depthTest: false,
+    depthWrite: false,
+  }),
+)
+shadowQuad.frustumCulled = false
+let lastProjection = ''
 const passCamera = new T.Camera()
 const matrix = new T.Matrix4()
 let previous = ''
@@ -214,7 +262,7 @@ function cloudRelief(land) {
   return tex
 }
 let reliefId
-export function updateClouds(renderer, camera, sun, amount, land, windTime = 0) {
+export function updateClouds(renderer, camera, sun, amount, land, windTime = 0, shadowStrength = 0) {
   if (reliefId !== land?.scene.uuid) {
     uniforms.foothills.value?.dispose()
     uniforms.foothills.value = null
@@ -225,22 +273,29 @@ export function updateClouds(renderer, camera, sun, amount, land, windTime = 0) 
   if (!cloudUniforms.cloudAmount.value) return
   uniforms.foothills.value ??= cloudRelief(land)
   uniforms.uplift.value = uniforms.foothills.value.userData.peak * land.scene.scale.y
+  const strength = shadowStrength * T.MathUtils.smoothstep(sun.y, 0.005, 0.18)
+  cloudUniforms.shadowPlane.value.set(
+    1 / (world.span * 2.4),
+    uniforms.uplift.value,
+    world.span * (0.036 + 0.31 * bankRange.value.y),
+    strength,
+  )
   renderer.getDrawingBufferSize(size)
   const scale = Math.min(0.5, 1280 / Math.max(size.x, size.y))
   const w = Math.max(1, Math.round(size.x * scale)),
     h = Math.max(1, Math.round(size.y * scale))
   matrix.copy(camera.matrixWorld).setPosition(0, 0, 0).multiply(camera.projectionMatrixInverse)
-  const key = [
+  const projection = [
+    strength > 0,
     w,
     h,
     bankField.value.uuid,
     windTime,
     uniforms.uplift.value,
     ...bankRange.value,
-    ...camera.position,
-    ...matrix.elements,
     ...sun,
   ].join(',')
+  const key = [projection, ...camera.position, ...matrix.elements].join(',')
   if (key === previous) return
   const warmth = T.MathUtils.smoothstep(sun.y, -0.09, 0.03) * (1 - T.MathUtils.smoothstep(sun.y, 0.03, 0.45))
   cloudUniforms.cloudSunTint.value.set(1.2 + 0.41 * warmth, 1.04 - 0.12 * warmth, 0.83 - 0.39 * warmth)
@@ -249,7 +304,10 @@ export function updateClouds(renderer, camera, sun, amount, land, windTime = 0) 
     renderer.extensions.has('EXT_color_buffer_half_float')
   )
     buffer.texture.type = T.HalfFloatType
-  buffer.setSize(w, h)
+  // Réserver une bande au-dessus de l'image pour rester à 16 textures côté sol.
+  const side = Math.min(w, 160)
+  buffer.setSize(w, h + side)
+  cloudUniforms.shadowAtlas.value.set(1, h / (h + side), side / w, side / (h + side))
   uniforms.volume.value ??= noise()
   uniforms.unprojectRay.value.copy(matrix)
   uniforms.origin.value.copy(camera.position)
@@ -259,11 +317,22 @@ export function updateClouds(renderer, camera, sun, amount, land, windTime = 0) 
   const start = Math.max(0, camera.position.length() - 24)
   range.set(start, 1 / (camera.position.length() + 24 - start))
   const target = renderer.getRenderTarget()
+  const clear = renderer.autoClear
   try {
+    // La passe plein écran écrase sa zone sans effacer l'ombre en cache.
+    renderer.autoClear = false
+    buffer.viewport.set(0, 0, w, h)
     renderer.setRenderTarget(buffer)
     renderer.render(quad, passCamera)
+    if (strength > 0 && projection !== lastProjection) {
+      buffer.viewport.set(0, h, side, side)
+      renderer.setRenderTarget(buffer)
+      renderer.render(shadowQuad, passCamera)
+    }
+    lastProjection = projection
     previous = key
   } finally {
+    renderer.autoClear = clear
     renderer.setRenderTarget(target)
   }
 }

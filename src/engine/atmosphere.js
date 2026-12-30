@@ -94,6 +94,22 @@ function prepareMist(scene) {
       mat.onBeforeCompile = function (shader, renderer) {
         compile.call(this, shader, renderer)
         if (scene === state.S) {
+          if (mat.isMeshStandardMaterial) {
+            shader.fragmentShader = replaceShader(
+              shader.fragmentShader,
+              '#include <lights_fragment_end>',
+              `#include <lights_fragment_end>
+ if(cloudAmount*shadowPlane.w>0.){
+   vec3 surfaceWorld=cameraPosition+airRay*mat3(viewMatrix);
+   vec2 shadowUV=surfaceWorld.xz*shadowPlane.x+.5;
+   vec2 shade=textureLod(cloudImage,vec2(0.,shadowAtlas.y)+shadowAtlas.zw*shadowUV,0.).rg;
+   float elevationFade=1.-smoothstep(.15,.85,(surfaceWorld.y-shade.g*shadowPlane.y)/shadowPlane.z);
+   float sunThrough=1.-cloudAmount*shadowPlane.w*shade.r*elevationFade;
+   reflectedLight.directDiffuse*=sunThrough;
+   reflectedLight.directSpecular*=sunThrough;
+ }`,
+            )
+          }
           if (mat.isMeshStandardMaterial && !obj.userData.water) {
             applyHorizons(shader, !!shader.uniforms.contactMap)
             shader.fragmentShader = replaceShader(
@@ -118,7 +134,7 @@ function prepareMist(scene) {
             clearAirGLSL() +
             cloudGLSL +
             bankGLSL +
-            'uniform sampler2D bankField;\n' +
+            'uniform sampler2D bankField; uniform vec4 shadowPlane;\n' +
             'uniform vec3 airSun; varying vec3 airRay; uniform float airScale, clearDepth, altitudeScale;\n' +
             replaceShader(
               replaceShader(shader.fragmentShader, '#include <fog_fragment>', ''),

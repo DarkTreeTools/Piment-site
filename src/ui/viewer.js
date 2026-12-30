@@ -95,6 +95,10 @@ toggle.onclick = () => {
   refreshMotion()
 }
 wind.oninput = refreshMotion
+$('shadowStrength').oninput = () => {
+  $('shadowValue').textContent = $('shadowStrength').value + ' %'
+  queueDraw()
+}
 reduceMotion.addEventListener('change', () => {
   enabled = !reduceMotion.matches
   refreshMotion()
@@ -122,6 +126,7 @@ function refreshClouds() {
     +$('cloudAmount').value / 100,
     state.detailSpec?.land,
     windTime,
+    +$('shadowStrength').value / 100,
   )
 }
 // Une seule boucle pour l'eau et les nuages. La navigation garde sa cadence normale.

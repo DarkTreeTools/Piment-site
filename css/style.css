@@ -523,6 +523,7 @@ body.immersive #expand:is(:hover, :focus-visible, .showExit) {
 body.immersive #exportMap {
   display: none;
 }
+#shadowStrength,
 #windSpeed,
 #fadeGuides input {
   display: block;
@@ -530,6 +531,7 @@ body.immersive #exportMap {
   accent-color: currentColor;
   color: inherit;
 }
+#shadowValue,
 #windValue,
 #fadeGuides output {
   font-weight: 700;
