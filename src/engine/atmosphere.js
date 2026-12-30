@@ -99,12 +99,13 @@ function prepareMist(scene) {
               shader.fragmentShader,
               '#include <lights_fragment_end>',
               `#include <lights_fragment_end>
- if(cloudAmount*shadowPlane.w>0.){
+ if(cloudAmount*max(shadowPlane.w,highShadow)>0.){
    vec3 surfaceWorld=cameraPosition+airRay*mat3(viewMatrix);
    vec2 shadowUV=surfaceWorld.xz*shadowPlane.x+.5;
-   vec2 shade=textureLod(cloudImage,vec2(0.,shadowAtlas.y)+shadowAtlas.zw*shadowUV,0.).rg;
+   vec3 shade=textureLod(cloudImage,vec2(0.,shadowAtlas.y)+shadowAtlas.zw*shadowUV,0.).rgb;
    float elevationFade=1.-smoothstep(.15,.85,(surfaceWorld.y-shade.g*shadowPlane.y)/shadowPlane.z);
    float sunThrough=1.-cloudAmount*shadowPlane.w*shade.r*elevationFade;
+   sunThrough*=1.-cloudAmount*highShadow*shade.b;
    reflectedLight.directDiffuse*=sunThrough;
    reflectedLight.directSpecular*=sunThrough;
  }`,
@@ -134,7 +135,7 @@ function prepareMist(scene) {
             clearAirGLSL() +
             cloudGLSL +
             bankGLSL +
-            'uniform sampler2D bankField; uniform vec4 shadowPlane;\n' +
+            'uniform sampler2D bankField; uniform vec4 shadowPlane; uniform float highShadow;\n' +
             'uniform vec3 airSun; varying vec3 airRay; uniform float airScale, clearDepth, altitudeScale;\n' +
             replaceShader(
               replaceShader(shader.fragmentShader, '#include <fog_fragment>', ''),

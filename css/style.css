@@ -524,6 +524,7 @@ body.immersive #exportMap {
   display: none;
 }
 #shadowStrength,
+#highShadowStrength,
 #windSpeed,
 #fadeGuides input {
   display: block;
@@ -532,6 +533,7 @@ body.immersive #exportMap {
   color: inherit;
 }
 #shadowValue,
+#highShadowValue,
 #windValue,
 #fadeGuides output {
   font-weight: 700;

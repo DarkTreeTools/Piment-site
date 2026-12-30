@@ -14,6 +14,7 @@ export const cloudUniforms = {
   cloudAmount: { value: 0 },
   seaDrift: { value: new T.Vector2() },
   shadowPlane: { value: new T.Vector4() },
+  highShadow: { value: 0 },
   shadowAtlas: { value: new T.Vector4() },
   cloudSunTint: { value: new T.Vector3(1, 1, 1) },
 }
@@ -113,7 +114,11 @@ const quad = new T.Mesh(
      depth+=smoothstep(.03,.42,mass-.74*h*h)*rim*stride;
      if(depth>2.)break;
    }
-   return vec4(1.-exp(-depth*2.4),floorY/max(.001,uplift),0.,1.);
+   // Le canal bleu reçoit la projection d'une couche invisible au-dessus des sommets.
+   float distanceToLayer=(uplift+3.5-floorY)*inversesqrt(solar.y*solar.y+.06);
+   vec2 highXZ=xz+solar.xz*distanceToLayer-drift.xz*1.6;
+   float cover=smoothstep(.50,.72,shape(vec3(highXZ.x*.24,8.-drift.y,highXZ.y*.24)));
+   return vec4(1.-exp(-depth*2.4),floorY/max(.001,uplift),cover,1.);
  }
  void main(){
    #ifdef CAST_BANK
@@ -262,7 +267,16 @@ function cloudRelief(land) {
   return tex
 }
 let reliefId
-export function updateClouds(renderer, camera, sun, amount, land, windTime = 0, shadowStrength = 0) {
+export function updateClouds(
+  renderer,
+  camera,
+  sun,
+  amount,
+  land,
+  windTime = 0,
+  shadowStrength = 0,
+  highStrength = 0,
+) {
   if (reliefId !== land?.scene.uuid) {
     uniforms.foothills.value?.dispose()
     uniforms.foothills.value = null
@@ -273,7 +287,10 @@ export function updateClouds(renderer, camera, sun, amount, land, windTime = 0, 
   if (!cloudUniforms.cloudAmount.value) return
   uniforms.foothills.value ??= cloudRelief(land)
   uniforms.uplift.value = uniforms.foothills.value.userData.peak * land.scene.scale.y
-  const strength = shadowStrength * T.MathUtils.smoothstep(sun.y, 0.005, 0.18)
+  const daylight = T.MathUtils.smoothstep(sun.y, 0.005, 0.18)
+  const strength = shadowStrength * daylight
+  cloudUniforms.highShadow.value = highStrength * daylight
+  const castShadows = strength > 0 || cloudUniforms.highShadow.value > 0
   cloudUniforms.shadowPlane.value.set(
     1 / (world.span * 2.4),
     uniforms.uplift.value,
@@ -286,7 +303,7 @@ export function updateClouds(renderer, camera, sun, amount, land, windTime = 0, 
     h = Math.max(1, Math.round(size.y * scale))
   matrix.copy(camera.matrixWorld).setPosition(0, 0, 0).multiply(camera.projectionMatrixInverse)
   const projection = [
-    strength > 0,
+    castShadows,
     w,
     h,
     bankField.value.uuid,
@@ -324,7 +341,7 @@ export function updateClouds(renderer, camera, sun, amount, land, windTime = 0, 
     buffer.viewport.set(0, 0, w, h)
     renderer.setRenderTarget(buffer)
     renderer.render(quad, passCamera)
-    if (strength > 0 && projection !== lastProjection) {
+    if (castShadows && projection !== lastProjection) {
       buffer.viewport.set(0, h, side, side)
       renderer.setRenderTarget(buffer)
       renderer.render(shadowQuad, passCamera)

@@ -99,6 +99,10 @@ $('shadowStrength').oninput = () => {
   $('shadowValue').textContent = $('shadowStrength').value + ' %'
   queueDraw()
 }
+$('highShadowStrength').oninput = () => {
+  $('highShadowValue').textContent = $('highShadowStrength').value + ' %'
+  queueDraw()
+}
 reduceMotion.addEventListener('change', () => {
   enabled = !reduceMotion.matches
   refreshMotion()
@@ -127,6 +131,7 @@ function refreshClouds() {
     state.detailSpec?.land,
     windTime,
     +$('shadowStrength').value / 100,
+    +$('highShadowStrength').value / 100,
   )
 }
 // Une seule boucle pour l'eau et les nuages. La navigation garde sa cadence normale.
