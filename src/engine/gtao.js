@@ -81,6 +81,7 @@ const surface = new T.WebGLRenderTarget(1, 1, {
 const horizons = new T.WebGLRenderTarget(1, 1, { depthBuffer: false })
 const resolution = new T.Vector2()
 const strength = { value: 0 }
+const shoreUp = { value: new T.Vector3() }
 const uniforms = {
   surfaceDepth: { value: surface.depthTexture },
   surfaceNormal: { value: surface.texture },
@@ -113,6 +114,7 @@ export function updateHorizons(renderer, scene, camera, land) {
   const w = Math.max(1, Math.round(resolution.x * scale)),
     h = Math.max(1, Math.round(resolution.y * scale))
   view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+  shoreUp.value.setFromMatrixColumn(camera.matrixWorldInverse, 1)
   strength.value = 0.8
   if (
     previousLand === land.scene.uuid &&
@@ -148,6 +150,14 @@ export function updateHorizons(renderer, scene, camera, land) {
     renderer.shadowMap.enabled = shadows
     renderer.setRenderTarget(target)
   }
+}
+
+// Share the cached camera and depth with the HDR pass without copying either.
+export function bindWaterDepth(target) {
+  target.shoreDepth = uniforms.surfaceDepth
+  target.shoreProjectionInv = uniforms.inverseProjection
+  target.shoreDepthReady = strength
+  target.shoreUp = shoreUp
 }
 
 // Change only the hemisphere irradiance. Keep the normal for sunlight and reflections.

@@ -1,4 +1,5 @@
 import { T } from './math.js'
+import { bindWaterDepth } from './gtao.js'
 
 const { smoothstep } = T.MathUtils
 const size = 33
@@ -131,6 +132,7 @@ function buildLut(name, p) {
 
 export function createGrading() {
   const uniforms = { image: { value: null }, weights: { value: weights } }
+  bindWaterDepth(uniforms)
   for (const [name, profile] of Object.entries(looks)) uniforms[name] = { value: buildLut(name, profile) }
   const material = new T.ShaderMaterial({
     uniforms,
@@ -143,8 +145,65 @@ export function createGrading() {
  uniform sampler2D image;
  uniform highp sampler3D Dawn,Daylight,GoldenHour,BlueHour;
  uniform vec4 weights;
+ uniform highp sampler2D shoreDepth;
+ uniform mat4 shoreProjectionInv;
+ uniform float shoreDepthReady;
+ uniform vec3 shoreUp;
+ float shoreZ(vec2 uv){
+   float z=textureLod(shoreDepth,uv,0.).r*2.-1.;
+   return -1./(shoreProjectionInv[2][3]*z+shoreProjectionInv[3][3]);
+ }
+ // Read the current lit scene only after a depth crossing. Reflections use
+ // the mean water plane so existing surface detail doesn't break silhouettes.
+ vec3 reflectShore(vec3 water,float coverage){
+   vec2 focal=.5/vec2(shoreProjectionInv[0][0],shoreProjectionInv[1][1]);
+   vec3 origin=vec3((.5-coord)/focal,1.)*shoreZ(coord);
+   vec3 ray=reflect(normalize(origin),shoreUp);
+   float rise=dot(ray,shoreUp);
+   if(rise<.025 || rise>.98) return water;
+   float scale=-origin.z/focal.y;
+   float stepLen=.002*scale;
+   float travel=stepLen;
+   for(int i=0;i<14;i++){
+     vec3 p=origin+travel*ray;
+     if(p.z>=-.001) break;
+     vec2 uv=.5-focal*p.xy/p.z;
+     vec2 edge=min(uv,1.-uv);
+     float margin=min(edge.x,edge.y);
+     if(margin<=0.) break;
+     float z=shoreZ(uv);
+     if(z>p.z){
+       // Refine the shoreline without adding taps on open water.
+       float lo=travel-stepLen,hi=travel;
+       for(int j=0;j<3;j++){
+         float mid=.5*(lo+hi);
+         vec3 q=origin+mid*ray;
+         vec2 st=.5-focal*q.xy/q.z;
+         float sampleZ=shoreZ(st);
+         if(sampleZ>q.z){hi=mid;p=q;uv=st;z=sampleZ;}
+         else lo=mid;
+       }
+       if(z-p.z>stepLen*.55) break;
+       float height=dot(p*(z/p.z)-origin,shoreUp)/scale;
+       float fade=smoothstep(.0005,.002,height)*smoothstep(0.,.025,margin)
+         *(1.-smoothstep(.09,.23,hi/scale))*(1.-smoothstep(.78,.98,rise));
+       if(fade<=0.) break;
+       vec4 land=textureLod(image,uv,0.);
+       if(land.a<.95) break;
+       return mix(water,land.rgb*.72,coverage*fade*(.82-.25*rise));
+     }
+     stepLen*=1.32;
+     travel+=stepLen;
+   }
+   return water;
+ }
  void main(){
   vec4 source=texture2D(image,coord);
+  if(source.a<0.){
+    // Resolve MSAA coverage between opaque land (+1) and water (-4).
+    if(shoreDepthReady>0.) source.rgb=reflectShore(source.rgb,clamp((1.-source.a)*.2,0.,1.));
+    source.a=1.;
+  }
   vec3 encoded=log2(1.+64.*max(source.rgb,vec3(0.)));
   vec3 uvw=(min(encoded*.1,vec3(1.))*${size - 1}.+.5)/${size}.;
   vec3 delta=vec3(0.);

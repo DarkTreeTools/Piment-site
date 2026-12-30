@@ -3,6 +3,7 @@ import { tau, cos, sin, T, V } from './math.js'
 import { state } from '../state.js'
 import { waveTime } from './context.js'
 import { replaceShader } from '../shaders.js'
+import { gradedRenderers } from './hdr.js'
 
 function channelPotential(nx, nz, types, dir, field, speed, rates, reaches) {
   const start = performance.now(),
@@ -423,6 +424,7 @@ function waterMaterial(sea = false, waterData = null) {
     side: T.DoubleSide,
     vertexColors: !sea,
   })
+  if (gradedRenderers.has(state.R)) mat.defines.WATER_HDR_MASK = 1
   mat.onBeforeCompile = s => {
     s.uniforms.rapidMask = { value: waterData?.ink?.userData.foam || null }
     s.uniforms.currentMap = { value: waterData?.ink?.userData.current || null }
@@ -497,10 +499,10 @@ function waterMaterial(sea = false, waterData = null) {
  float waterSunFacing=max(0.,dot(skyRay,mat3(viewMatrix)*waterSun));
  vec3 skyReturn=mix(waterHorizon,waterZenith,smoothstep(0.,.68,skyHeight));
  skyReturn*=.85+.35*waterSunFacing*waterSunFacing;
- // Schlick with a softened grazing reflection to retain the painted water colour.
+ // Keep the sky visible at map angles and deepen the reflected shoreline.
  float waterEdge=1.-clamp(abs(dot(waterView,waveUp)),0.,1.);
- float fres=.02+.98*waterEdge*waterEdge*waterEdge*waterEdge*waterEdge;
- outgoingLight=mix(outgoingLight,skyReturn,fres*mix(.84,.52,riverClass));
+ float fres=.12+.68*waterEdge*waterEdge;
+ outgoingLight=mix(outgoingLight,skyReturn,fres*mix(1.,.82,riverClass));
  #endif
  // A soft solar glint aligned with the directional light in view space.
  #if NUM_DIR_LIGHTS > 0
@@ -521,7 +523,11 @@ function waterMaterial(sea = false, waterData = null) {
   outgoingLight=mix(outgoingLight,vec3(.92,.98,1.)*waterDay,foamAlpha*rapidStrength);
  }
  #endif
- #include <opaque_fragment>`,
+ #include <opaque_fragment>
+ #ifdef WATER_HDR_MASK
+ // Negative alpha marks opaque water only in the linear half-float target.
+ gl_FragColor.a=-4.;
+ #endif`,
       )
   }
   return mat
