@@ -4,6 +4,7 @@ import { sin, cos, V, T } from './math.js'
 import { state } from '../state.js'
 import { clearAirGLSL } from './atmosphere.js'
 import { bankGLSL, bankRange } from './bank.js'
+import { cloudGLSL, cloudUniforms } from './clouds.js'
 
 function sunAngles(d, p) {
   let day = (+d - Date.UTC(2020, 0, 1)) / 86400000,
@@ -41,6 +42,7 @@ function sunAngles(d, p) {
 
 function createDome() {
   const uniforms = {
+    ...cloudUniforms,
     bankRange,
     solarDir: (state.S.userData.airSun ??= { value: new V(0, 1, 0) }),
     horizon: { value: new T.Color() },
@@ -60,6 +62,7 @@ function createDome() {
     fragmentShader: `
  ${clearAirGLSL()}
  ${bankGLSL}
+ ${cloudGLSL}
  uniform vec3 solarDir,horizon,zenith;
  varying vec3 skyDir;
  void main(){
@@ -83,6 +86,7 @@ function createDome() {
  sky=mix(sky,horizon*1.2,(1.-smoothstep(.0,.28,d.y))*.67*warmth);
  gl_FragColor=vec4(mix(base,sky,smoothstep(-.42,.03,d.y)),1.);
  if(bankRange.y>0.) gl_FragColor.rgb=mix(bankColor(d,solarDir),gl_FragColor.rgb,smoothstep(.01,.21,d.y));
+ gl_FragColor.rgb=overcast(gl_FragColor.rgb,bankColor(d,solarDir),1.e5);
  #include <colorspace_fragment>
  }`,
   })

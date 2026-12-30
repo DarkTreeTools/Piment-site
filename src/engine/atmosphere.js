@@ -1,6 +1,7 @@
 import { applyHorizons } from './gtao.js'
 import { bankGLSL, bankRange, bankField } from './bank.js'
 import { world } from '../config.js'
+import { cloudGLSL, cloudUniforms } from './clouds.js'
 import { replaceShader } from '../shaders.js'
 import { state } from '../state.js'
 import { V, T } from './math.js'
@@ -101,7 +102,7 @@ function prepareMist(scene) {
             )
           }
           shader.uniforms.airScale = opacity
-          Object.assign(shader.uniforms, { bankRange, bankField })
+          Object.assign(shader.uniforms, cloudUniforms, { bankRange, bankField })
           shader.uniforms.altitudeScale = state.S.userData.altitudeScale ??= { value: 1 }
           shader.uniforms.clearDepth = state.S.userData.clearDepth ??= { value: 0 }
           shader.uniforms.airSun = state.S.userData.airSun ??= { value: new V(0, 1, 0) }
@@ -114,6 +115,7 @@ function prepareMist(scene) {
             )
           shader.fragmentShader =
             clearAirGLSL() +
+            cloudGLSL +
             bankGLSL +
             'uniform sampler2D bankField;\n' +
             'uniform vec3 airSun; varying vec3 airRay; uniform float airScale, clearDepth, altitudeScale;\n' +
@@ -167,15 +169,10 @@ function prepareMist(scene) {
    float cover=mix(smoothstep(.02,.96,edge),1.,smoothstep(.83,.97,t));
    vec3 cloud=bankColor(worldRay,airSun);
    cloud*=1.+(.21+.28*billow)*(1.-smoothstep(.68,.97,t));
-   #ifdef BANK_PLANT
-   // Conserver la teinte du feuillage à contre-jour, puis effacer les silhouettes.
-   float veil=smoothstep(.54,.91,cover);
-   vec3 leaf=max(diffuseColor.rgb,vec3(0.));
-   vec3 tint=leaf/max(.025,max(leaf.r,max(leaf.g,leaf.b)));
-   cloud*=mix(vec3(1.),tint,.31*(1.-veil));
-   cover=mix(cover*cover,1.,veil);
-   #endif
    gl_FragColor.rgb=mix(gl_FragColor.rgb,cloud,cover);
+   // Préserver la zone rouge même si un banc traverse la ligne de visée.
+   if(t>0.) gl_FragColor.rgb=mix(gl_FragColor.rgb,
+     overcast(gl_FragColor.rgb,bankColor(worldRay,airSun),length(airRay)),smoothstep(0.,.32,t));
  }
  #endif
  #include <colorspace_fragment>
