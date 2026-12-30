@@ -2,7 +2,7 @@ import { state } from '../state.js'
 import { pickSurface } from '../engine/surface-bvh.js'
 import { updateSectors } from '../engine/sectors.js'
 import { contour } from '../world/contour.js'
-import { updateBank } from '../engine/bank.js'
+import { bankField, updateBank } from '../engine/bank.js'
 import { updateClouds } from '../engine/clouds.js'
 import { T, V, PI, cos, sin, tau } from '../engine/math.js'
 import { updateHorizons } from '../engine/gtao.js'
@@ -121,7 +121,7 @@ function drawGuides(land, project) {
       ? selected.size + ' emplacements de tuiles pour le relief et la carte vectorielle'
       : ''
     const lines = [margin, margin + width].map(percent =>
-      contour(state.modelTracks, land, world.span, percent),
+      contour(state.modelTracks, land, world.span, percent, bankField.value?.image),
     )
     guideCache = { land, key, lines }
   }

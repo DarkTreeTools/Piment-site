@@ -18,6 +18,10 @@ export function outline(tracks, span, percent) {
   }
   const data = ctx.getImageData(0, 0, size, size).data
   const filled = k => data[4 * k + 3] >= 128
+  return traceLoops(size, scale, center, filled)
+}
+
+function traceLoops(size, scale, center, filled) {
   const edges = new Map()
   function add(a, b) {
     if (!edges.has(a)) edges.set(a, [])
@@ -64,11 +68,19 @@ export function outline(tracks, span, percent) {
   return loops
 }
 
-export function contour(tracks, land, span, percent) {
-  const loops =
-    percent === 60 && land.frame.loops
-      ? land.frame.loops
-      : outline(land.frame.tracks || tracks, span, percent)
+export function contour(tracks, land, span, percent, field) {
+  // Les guides suivent les mêmes seuils RG 16 bits que les deux shaders.
+  let loops
+  if (field) {
+    const { width, data } = field
+    const threshold = Math.round((percent * 65535) / 100)
+    loops = traceLoops(
+      width,
+      width / (2.4 * span),
+      width / 2,
+      k => data[k * 4] * 256 + data[k * 4 + 1] <= threshold,
+    )
+  } else loops = outline(land.frame.tracks || tracks, span, percent)
   return loops.map(loop =>
     loop.map(({ x, z }) => {
       const u = Math.sign(x) * Math.min(Math.abs(x), land.w / 2 - 0.0001)

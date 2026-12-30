@@ -91,7 +91,20 @@ function makeField(tracks) {
       0.29 * sample(x / 15, y / 15) +
       0.15 * sample(x / 8, y / 8) +
       0.06 * sample(x / 5, y / 5)
-    const code = Math.min(65535, Math.round((Math.sqrt(d[i]) / scale) * 65535))
+    // Déformer la distance une seule fois. Le bruit de silhouette reste indépendant
+    // du détail de densité, avec une amplitude réduite près du tracé.
+    const radius = Math.sqrt(d[i]) / scale
+    const warp = 10 * sample(x / 77 + 12, y / 77 + 64)
+    const rolling =
+      0.66 * sample((x + warp) / 48 + 83, (y - warp) / 48 + 42) +
+      0.25 * sample(x / 22 + 52, y / 22 + 83) +
+      0.09 * sample(x / 11 + 102, y / 11 + 12)
+    const shift = 0.068 * rolling * T.MathUtils.smoothstep(radius, 0, 0.26)
+    // À 60 % le terrain s'arrête. Rentrer progressivement les lobes du bord
+    // et retrouver une amplitude libre dans les nuages au-delà du terrain.
+    const edge = T.MathUtils.smoothstep(radius, 0.45, 0.6) * (1 - T.MathUtils.smoothstep(radius, 0.6, 0.82))
+    const offset = shift + edge * (0.036 - 0.5 * shift)
+    const code = Math.min(65535, Math.round((radius + offset) * 65535))
     pixels[4 * i] = code >> 8
     pixels[4 * i + 1] = code & 255
     pixels[4 * i + 2] = 128 + 127 * detail
