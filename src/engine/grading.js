@@ -160,40 +160,51 @@ export function createGrading() {
    vec3 origin=vec3((.5-coord)/focal,1.)*shoreZ(coord);
    vec3 ray=reflect(normalize(origin),shoreUp);
    float rise=dot(ray,shoreUp);
-   if(rise<.025 || rise>.98) return water;
-   float scale=-origin.z/focal.y;
-   float stepLen=.002*scale;
-   float travel=stepLen;
+   if(rise<=.001) return water;
+   // Project the reflected ray once. Equal UV steps correspond to equal
+   // changes in inverse depth, even at grazing angles.
+   vec2 slope=2.*rise*(focal*shoreUp.xy+(coord-.5)*shoreUp.z);
+   float span=length(slope);
+   if(span<.0001) return water;
+   vec2 direction=slope/span;
+   float depthSlope=ray.z/span;
+   // Keep the full sample budget between the water pixel and the horizon.
+   float rangeScale=1./max(1.,-.30*depthSlope);
+   float previous=0.;
    for(int i=0;i<14;i++){
-     vec3 p=origin+travel*ray;
-     if(p.z>=-.001) break;
-     vec2 uv=.5-focal*p.xy/p.z;
+     float n=float(i+1);
+     float travel=n*(.00075+.00145*n)*rangeScale;
+     float divisor=1.+travel*depthSlope;
+     if(divisor<=.001) break;
+     vec2 uv=coord+direction*travel;
      vec2 edge=min(uv,1.-uv);
      float margin=min(edge.x,edge.y);
      if(margin<=0.) break;
      float z=shoreZ(uv);
-     if(z>p.z){
+     if(z*divisor>origin.z && textureLod(image,uv,0.).a>.95){
        // Refine the shoreline without adding taps on open water.
-       float lo=travel-stepLen,hi=travel;
-       for(int j=0;j<3;j++){
+       float lo=previous,hi=travel;
+       for(int j=0;j<5;j++){
          float mid=.5*(lo+hi);
-         vec3 q=origin+mid*ray;
-         vec2 st=.5-focal*q.xy/q.z;
+         vec2 st=coord+direction*mid;
          float sampleZ=shoreZ(st);
-         if(sampleZ>q.z){hi=mid;p=q;uv=st;z=sampleZ;}
+         if(sampleZ*(1.+mid*depthSlope)>origin.z){hi=mid;uv=st;z=sampleZ;}
          else lo=mid;
        }
-       if(z-p.z>stepLen*.55) break;
-       float height=dot(p*(z/p.z)-origin,shoreUp)/scale;
-       float fade=smoothstep(.0005,.002,height)*smoothstep(0.,.025,margin)
-         *(1.-smoothstep(.09,.23,hi/scale))*(1.-smoothstep(.78,.98,rise));
+       // Fade depth discontinuities instead of rejecting whole step intervals.
+       float gap=(z*(1.+hi*depthSlope)-origin.z)/(-origin.z);
+       float tolerance=.012+abs(depthSlope)*.002;
+       float fade=(1.-smoothstep(tolerance,3.*tolerance,gap))*smoothstep(0.,.025,margin)
+         *(1.-smoothstep(.18,.29,hi))*smoothstep(.001,.006,hi);
        if(fade<=0.) break;
        vec4 land=textureLod(image,uv,0.);
        if(land.a<.95) break;
-       return mix(water,land.rgb*.72,coverage*fade*(.82-.25*rise));
+       // Let the water body show through reflected trees as the view steepens.
+       float grazing=1.-clamp(rise,0.,1.);
+       float mirror=.08+.84*grazing*grazing;
+       return mix(water,land.rgb*.72,coverage*fade*mirror);
      }
-     stepLen*=1.32;
-     travel+=stepLen;
+     previous=travel;
    }
    return water;
  }

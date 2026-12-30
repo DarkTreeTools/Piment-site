@@ -483,26 +483,32 @@ function waterMaterial(sea = false, waterData = null) {
         '#include <opaque_fragment>',
         `
  float waterDay=.06+.94*smoothstep(-.12,.28,waterSun.y);
- bool calmWater=waterInfo.x>0.5 && abs(waterInfo.x-2.)>0.5;
- if(calmWater)outgoingLight=mix(outgoingLight,vec3(.029,.19,.29)*waterDay,.55);
  #ifdef USE_COLOR
  float bank=max(0.,vColor.g-1.);
  float shallows=1.-smoothstep(0.,.33333,bank);
  float offshore=smoothstep(.085,.65,vColor.r);
  // Relative optical path from the mapped shore, not bathymetry.
- vec3 attenuation=mix(vec3(1.22,.91,.43),vec3(.88,.72,.54),riverClass);
+ vec3 deepTint=mix(vec3(.005,.038,.087),vec3(.009,.061,.082),riverClass);
+ vec3 attenuation=mix(vec3(1.65,1.32,.82),vec3(1.35,1.08,.84),riverClass);
  outgoingLight*=exp(-attenuation*offshore);
- outgoingLight+=vec3(.095,.17,.106)*shallows*waterDay;
+ outgoingLight=mix(outgoingLight,deepTint*waterDay,.32+.42*offshore);
+ outgoingLight+=vec3(.062,.115,.066)*shallows*waterDay;
  // Reflect the sky gradient in view space, using the existing wave normals.
  vec3 skyRay=reflect(-waterView,waveUp);
  float skyHeight=clamp(dot(skyRay,viewMatrix[1].xyz),0.,1.);
  float waterSunFacing=max(0.,dot(skyRay,mat3(viewMatrix)*waterSun));
- vec3 skyReturn=mix(waterHorizon,waterZenith,smoothstep(0.,.68,skyHeight));
+ // Match the dome's daylight gradient while retaining dawn and dusk colours.
+ float clearDay=smoothstep(.04,.36,waterSun.y);
+ vec3 horizonLight=mix(waterHorizon,vec3(.68,1.04,1.89),.65*clearDay);
+ vec3 upperLight=mix(waterZenith,vec3(.05,.22,.88),.82*clearDay);
+ vec3 skyReturn=mix(horizonLight,upperLight,smoothstep(.015,.32,skyHeight));
  skyReturn*=.85+.35*waterSunFacing*waterSunFacing;
- // Keep the sky visible at map angles and deepen the reflected shoreline.
+ // Schlick for air/water, with a small mid-angle lift for the miniature.
  float waterEdge=1.-clamp(abs(dot(waterView,waveUp)),0.,1.);
- float fres=.12+.68*waterEdge*waterEdge;
- outgoingLight=mix(outgoingLight,skyReturn,fres*mix(1.,.82,riverClass));
+ float edge2=waterEdge*waterEdge;
+ float fres=.02+.98*edge2*edge2*waterEdge;
+ fres+=.14*edge2*(1.-fres);
+ outgoingLight=mix(outgoingLight,skyReturn,fres*mix(1.,.91,riverClass));
  #endif
  // A soft solar glint aligned with the directional light in view space.
  #if NUM_DIR_LIGHTS > 0
