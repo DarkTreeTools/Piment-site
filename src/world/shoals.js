@@ -74,15 +74,22 @@ export function paintShoals(
     )
     // Discontinuous patches, including at the waterline. Broad gaps expose
     // the channel right up to the bank; smaller lobes can detach offshore.
-    const patch = washAt(u / 365 + 0.48 * curl, v / 295 + 0.74 * wash)
-    const detail = washAt((u + v) / 166 + wash, (v - u) / 245 + 0.58 * curl)
+    // Crossfade fixed scales. Scaling the coordinates themselves would
+    // stretch the pattern across a change of channel width.
+    const small = washAt(u / 95 + 0.3 * curl, v / 80 + 0.3 * wash)
+    const large = washAt(u / 820 + 0.19 * curl, v / 610 + 0.22 * wash)
+    const patch = small + room * (large - small)
+    const detail = washAt((u + v) / 360 + 0.48 * wash, (v - u) / 510 + 0.31 * curl)
     // Bend the small flecks around the larger lobes. Band-limit the grain
     // to the mesh so distant terrain never turns into speckled triangles.
     const fine = washAt((u - 0.31 * v) / grainSize + 1.5 * detail, (v + 0.31 * u) / grainSize + 1.8 * patch)
-    if (pigment) pigment[k] = Math.round(255 * smooth(0.21 * patch + 0.32 * detail + 0.47 * fine))
+    if (pigment) {
+      const color = (0.26 + 0.19 * room) * patch + (0.27 + 0.11 * room) * detail + (0.47 - 0.3 * room) * fine
+      pigment[k] = Math.round(255 * smooth(color))
+    }
     const deposit = smooth((0.65 * patch + 0.35 * detail + 0.17 * (fine - 0.5) - 0.31) / 0.37)
-    const width = 38 + flat * (35 + room * (80 + 300 * wash + 0.55 * substrate[k]))
-    let visibility = (1 - smooth(d / width)) * (0.06 + 0.94 * deposit)
+    const width = 16 + flat * (22 + room * (115 + 320 * wash + 0.55 * substrate[k]))
+    let visibility = (1 - smooth(d / width)) * (0.06 + 0.94 * deposit) * (0.62 + 0.38 * room)
     const lobe = smooth((0.48 * detail + 0.52 * patch + 0.13 * (fine - 0.5) - 0.48) / 0.32)
     visibility = Math.max(visibility, room * flat * lobe * (1 - smooth(d / 550)))
     const id = waterId[k]

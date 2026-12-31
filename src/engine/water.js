@@ -261,7 +261,27 @@ function riverInk(nx, nz, types, dir, rates, reaches = [], cover = []) {
         else if (kind === 3 || kind === 6) dye += .28 * weight
       }
     hue[i] = tint / mass
-    load[i] = dye / mass
+    load[i] = .32 * dye / mass
+    // Fit the local channel axis to nearby water, retaining downstream sign.
+    let xx=0,xy=0,yy=0
+    for(let b=-3;b<=3;b++) for(let a=-3;a<=3;a++){
+      if(types[cell(x+a,y+b)]!==2) continue
+      const w=1/(1+a*a+b*b)
+      xx+=a*a*w
+      xy+=a*b*w
+      yy+=b*b*w
+    }
+    const strength=Math.hypot(xx-yy,2*xy)/(xx+yy||1)
+    if(strength>.2){
+      const angle=.5*Math.atan2(2*xy,xx-yy)
+      const u=Math.cos(angle),v=Math.sin(angle)
+      const sign=field[2*i]*u+field[2*i+1]*v<0?-1:1
+      const t=Math.min(.92,1.6*(strength-.2))
+      const a=field[2*i]*(1-t)+u*sign*t,b=field[2*i+1]*(1-t)+v*sign*t
+      const length=Math.hypot(a,b)||1
+      field[2*i]=a/length
+      field[2*i+1]=b/length
+    }
   }
   // RG velocity, B forest-to-mineral tint, A suspended pigment concentration.
   const pixels = new Uint8Array(N * 4)
@@ -495,7 +515,7 @@ function waterMaterial(sea = false, waterData = null) {
  vec2 bed=waterInfo.yz;
  vec2 under=xz+warp*.65+tilt*.055;
  float stain=vColor.g-.5;
- vec2 swirls=sin(mat2(16.7,-8.9,7.2,19.7)*under+warp.yx*4.+stain*5.);
+ vec2 swirls=sin(mat2(9.7,-5.1,4.2,10.7)*under+warp.yx*3.+stain*4.);
  float brush=smoothstep(-.73,.73,swirls.x*.34+swirls.y*.19+stain*1.52);
  float shelf=smoothstep(.025,.99,vColor.b+(.32*brush-.16)*vColor.b);
  vec3 bottom=mix(vec3(.004,.103,.072),vec3(.028,.362,.269),brush);
@@ -511,9 +531,10 @@ function waterMaterial(sea = false, waterData = null) {
  // Suspended dye: a separate concentration field, independent of bed depth.
  // Existing advected normals lightly break up the wash without long streaks.
  float dyeLoad=min(1.,flowSample.a*1.5)*riverClass;
- float concentration=dyeLoad*clamp(.78+.32*swell.x+.24*swell.y,.61,.91);
+ float concentration=dyeLoad*clamp(.78+.14*swell.x+.10*swell.y,.66,.89);
  vec3 dyeColor=mix(vec3(.032,.152,.135),vec3(.25,.166,.067),dyeLoad);
  pigment=mix(pigment,dyeColor,concentration);
+ pigment*=1.-.14*(1.-smoothstep(0.,.024,vColor.r));
  pigment*=waterDay*(1.-.42*cloudVeil);
  outgoingLight*=mix(vec3(.39,.54,.48),vec3(.13,.22,.31),offshore);
  outgoingLight=mix(outgoingLight,pigment,.58+.18*offshore+.17*shelf-.06*riverClass+.16*concentration);

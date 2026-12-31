@@ -121,37 +121,29 @@ export function riverDye(nx, nz, types, reaches, texture) {
     }
     hue /= sample.length
     load = Math.min(171, 119 + (load / sample.length) * 0.55)
-    // Carry a common base tint upstream once. Keep the animated excess
-    // confined to the mouth, so the cost per frame stays local.
-    // Competing fronts follow connected water around bends. The downstream
-    // front prevents a shortcut back into the receiving channel at an island.
+    // Keep the base tint close to the upstream polyline. Competing flood
+    // fronts used to cut straight across the receiving river at islands.
     const span = Math.max(2, m.width)
-    const feeder = m.points[Math.min(span, m.points.length - 1)]
-    const upstream = [m.points[0], feeder]
-    const visited = new Map([
-      [upstream[0], -1],
-      [feeder, 1],
-    ])
-    const range = span * 26
-    for (let k = 0; k < upstream.length; k++) {
-      const i = upstream[k],
-        distance = visited.get(i)
-      if (Math.abs(distance) > range) continue
-      if (distance > 0) {
-        const amount = 0.83 * Math.min(1, (range - distance) / (span * 6))
-        const p = 4 * i + 3
-        pixels[p] = Math.round(pixels[p] + Math.max(0, load - pixels[p]) * amount)
-        if (nodes.has(i)) nodes.get(i).load = pixels[p]
-      }
+    const feeder = m.points.slice()
+    const weights = new Map()
+    for (let k = 0; k < feeder.length; k++) {
+      const i = feeder[k]
+      const gain = Math.min(1, k / span, (feeder.length - k) / (span * 2))
+      weights.set(i, gain)
+    }
+    for (let k = 0; k < feeder.length; k++) {
+      const i = feeder[k],
+        gain = weights.get(i)
+      const p = 4 * i + 3
+      pixels[p] = Math.round(pixels[p] + Math.max(0, load - pixels[p]) * 0.68 * gain)
+      if (nodes.has(i)) nodes.get(i).load = pixels[p]
+      const nextGain = gain - 1 / (span * 1.4)
+      if (nextGain <= 0) continue
       for (const offset of offsets) {
         const j = neighbor(i, offset)
-        if (j < 0 || visited.has(j)) continue
-        const axis = Math.abs(offset) === 1 ? 0 : 1
-        const downstream = (pixels[4 * j + axis] - 128) * Math.sign(offset)
-        // Let the downstream front win cells across a side outlet.
-        const parent = distance > 0 && downstream > 85 ? -distance : distance
-        visited.set(j, parent + Math.sign(parent))
-        upstream.push(j)
+        if (j < 0 || weights.has(j)) continue
+        weights.set(j, nextGain)
+        feeder.push(j)
       }
     }
     // Fill the feeder across its width, feathering upstream. A short flood
@@ -187,10 +179,10 @@ export function riverDye(nx, nz, types, reaches, texture) {
       const i = neighbor(p.i, o)
       return i < 0 ? p.index : (nodes.get(i)?.index ?? -1)
     })
-    p.sinX = Math.sin(p.x * 0.46)
-    p.cosX = Math.cos(p.x * 0.46)
-    p.sinY = Math.sin(p.y * 0.46)
-    p.cosY = Math.cos(p.y * 0.46)
+    p.sinX = Math.sin(p.x * 0.21)
+    p.cosX = Math.cos(p.x * 0.21)
+    p.sinY = Math.sin(p.y * 0.21)
+    p.cosY = Math.cos(p.y * 0.21)
   }
   // Upwind transport of excess pigment with weak diffusion. The transverse
   // velocity is the curl of a slowly translating stream function.
