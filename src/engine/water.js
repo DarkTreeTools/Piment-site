@@ -485,9 +485,7 @@ function waterMaterial(sea = false, waterData = null) {
  float calmPatch=(1.-riverMask)*(.24+.76*wash);
  vec2 tilt=slope*mix(vec2(.108,.075),vec2(.125),riverMask)*(1.-.36*calmPatch);
  vec3 waveUp=normalize(mat3(viewMatrix)*vec3(tilt.x,1.,tilt.y));
- // Broken highlights ride the existing advected wave crests.
- float fleck=smoothstep(.35,.88,waves.b+.5*swell.x-.35*swell.y);
- diffuseColor.rgb+=riverMask*(vec3(-.00864,.00192,.02976)+vec3(.067,.103,.112)*fleck);
+ diffuseColor.rgb+=riverMask*vec3(-.00864,.00192,.02976);
 
  
  `,
@@ -498,8 +496,8 @@ function waterMaterial(sea = false, waterData = null) {
         '#include <opaque_fragment>',
         `
  float waterDay=.06+.94*smoothstep(-.12,.28,waterSun.y);
- // Reserve the direct highlight for the narrower solar lobe below.
- outgoingLight=max(vec3(0.),outgoingLight-.88*reflectedLight.directSpecular);
+ // Replace the material's direct specular once, after the water pigments.
+ outgoingLight=max(vec3(0.),outgoingLight-reflectedLight.directSpecular);
  #ifdef USE_COLOR
  // Deep water. Broad channels retain indigo, forest streams lean towards
  // jade, rocky and snow-fed channels towards a clearer glacial turquoise.
@@ -567,15 +565,31 @@ function waterMaterial(sea = false, waterData = null) {
  float oblique=smoothstep(.10,.38,skyHeight)*(1.-smoothstep(.65,.95,skyHeight));
  outgoingLight*=1.-oblique*mix(.10,.22,offshore);
  #endif
- // A tight core with a faint shoulder across the moving wave crests.
+ // Only the core follows ripples. Anchor the soft halo to the mean surface.
  #if NUM_DIR_LIGHTS > 0
- vec3 waterUp=waveUp;
- vec3 reflectedSun=reflect(-directionalLights[0].direction,waterUp);
- float alignment=clamp(dot(waterView,reflectedSun),0.,1.);
- float glint=.032*pow(alignment,240.)+.92*pow(alignment,2200.);
- // Sparse moving highlights on the existing crests, close to the sun only.
- glint+=.085*fleck*fleck*smoothstep(.981,.999,alignment)*smoothstep(.01,.16,waterSun.y);
- outgoingLight+=directionalLights[0].color*glint*waterSunlight;
+ {
+ vec3 flatUp=viewMatrix[1].xyz;
+ vec3 waterUp=normalize(mix(flatUp,waveUp,.76));
+ vec3 sunDir=directionalLights[0].direction;
+ vec3 halfSun=normalize(waterView+sunDir);
+ float nl=max(dot(waterUp,sunDir),0.);
+ float nv=max(dot(waterUp,waterView),.001);
+ float nh=clamp(dot(waterUp,halfSun),0.,1.);
+ // GGX slope width from the existing ripple field, with a calm-water floor.
+ float alpha=.022+.006*riverMask-.005*calmPatch+min(.009,18.*dot(tilt,tilt));
+ float a2=alpha*alpha;
+ float denom=(1.-nh*nh)+a2*nh*nh;
+ float distribution=.31830989*a2/(denom*denom);
+ // Fast correlated Smith visibility and Schlick Fresnel for water.
+ float visibility=.5/max(mix(2.*nl*nv,nl+nv,alpha),.0001);
+ float grazing=1.-clamp(dot(waterView,halfSun),0.,1.);
+ float g2=grazing*grazing;
+ float spec=distribution*visibility*nl*(.0204+.9796*g2*g2*grazing);
+ // Soft roll-off keeps low sun warm. Approximate bloom in the same pass.
+ float halo=clamp(dot(waterView,reflect(-sunDir,flatUp)),0.,1.);
+ float solarLight=.78*spec/(spec+11.)+.046*pow(halo,165.)*smoothstep(0.,.08,dot(sunDir,flatUp));
+ outgoingLight+=directionalLights[0].color*solarLight*waterSunlight;
+ }
  #endif
  #ifdef USE_COLOR
  float rapidStrength=texture2D(rapidMask,streamUV).r;

@@ -232,7 +232,7 @@ export function riverDye(nx, nz, types, reaches, texture) {
     p.sinY = Math.sin(p.y * 0.21)
     p.cosY = Math.cos(p.y * 0.21)
     // Keep eddies away from the feeder core and strongest along the mixing front.
-    p.eddy = 1 - Math.min(0.85, 2.5 * p.source)
+    p.eddy = 1 - Math.min(0.91, 2.8 * p.source)
   }
   // Upwind transport of excess pigment with weak diffusion. The transverse
   // velocity is the curl of a slowly translating stream function.
@@ -245,8 +245,10 @@ export function riverDye(nx, nz, types, reaches, texture) {
       // Superpose two divergence-free scales using triple-angle identities.
       const x = p.sinX * cx + p.cosX * sx, y = p.sinY * cy - p.cosY * sy
       const ax = p.cosX * cx - p.sinX * sx, by = p.cosY * cy + p.sinY * sy
-      const u = 0.35 * p.u + p.eddy * x * by * (0.078 + 0.09 * (3 - 4*x*x) * (4*by*by - 3))
-      const v = 0.35 * p.v - p.eddy * ax * y * (0.078 + 0.09 * (4*ax*ax - 3) * (3 - 4*y*y))
+      // Each scale contributes at most its amplitude to |u| + |v|.
+      // Keep their sum below 0.30 to leave room for transport and diffusion.
+      const u = 0.35 * p.u + p.eddy * x * by * (0.13 + 0.16 * (3 - 4*x*x) * (4*by*by - 3))
+      const v = 0.35 * p.v - p.eddy * ax * y * (0.13 + 0.16 * (4*ax*ax - 3) * (3 - 4*y*y))
       const [l, r, a, b] = p.neighbors
       for (let c = 0; c < 2; c++) {
         const k = p.index + c,
@@ -259,7 +261,7 @@ export function riverDye(nx, nz, types, reaches, texture) {
           center +
           Math.abs(u) * ((u > 0 ? left : right) - center) +
           Math.abs(v) * ((v > 0 ? above : below) - center)
-        dye += 0.022 * (left + right + above + below - 4 * center) - p.decay * center
+        dye += 0.017 * (left + right + above + below - 4 * center) - p.decay * center
         if (p.source) {
           const target = c ? p.sourceLoad - p.load : p.sourceHue - p.hue
           dye += p.source * (target - dye)
