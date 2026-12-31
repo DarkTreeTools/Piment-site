@@ -105,7 +105,13 @@ export function shoreVectors(w, d, cols, rows) {
           )
             continue
           if (hits) {
-            if (!hits.some(p => p.edge === edge)) hits.push({ t, edge, s, entering: det < 0 })
+            // Overlapping features can describe the very same bank. Count the
+            // transition once, keeping the longer ring for continuity. Never
+            // merge opposite crossings, even in a sub-cell channel.
+            const entering = det < 0
+            const same = hits.find(p => p.entering === entering && Math.abs(p.t - t) < 1e-9)
+            if (!same) hits.push({ t, edge, s, entering })
+            else if (edge.points.length > same.edge.points.length) Object.assign(same, { t, edge, s })
             continue
           }
           if (hit && Math.abs(hit.t - t) > 1e-6) return null
@@ -150,12 +156,21 @@ export function shoreVectors(w, d, cols, rows) {
           length = run
         }
       }
-      if (!end || length > 24) return
+      // The exposed bank can switch polygons at a shared OSM node.
+      // Only join exact matches strictly inside this face.
+      let junction
+      if (!end || length > 24) {
+        const p = points[start.edge.i]
+        const matches = outgoing.filter(q => !q.used && q.edge.a.x === p.x && q.edge.a.z === p.z)
+        if (matches.length !== 1 || !insideFace(p, face)) return
+        end = matches[0]
+        junction = p
+      }
       end.used = true
       const index = pieces.findIndex(p => p.ring.includes(start.point) && p.ring.includes(end.point))
       if (index < 0) return
       const { ring } = pieces.splice(index, 1)[0]
-      const mid = interiorBank(start.edge, end.edge, face)
+      const mid = junction ? [junction] : interiorBank(start.edge, end.edge, face)
       if (length > 1 && !mid.length) return
       if (start.edge.i !== end.edge.i && (!mid.length || mid[0] !== points[start.edge.i % n])) return
       const a = ring.indexOf(start.point),
@@ -179,6 +194,18 @@ export function shoreVectors(w, d, cols, rows) {
   }
 }
 
+function insideFace(p, face) {
+  let sign = 0
+  for (let k = 0; k < face.length; k++) {
+    const q = face[k],
+      r = face[(k + 1) % face.length]
+    const side = (r.x - q.x) * (p.z - q.z) - (r.z - q.z) * (p.x - q.x)
+    if (Math.abs(side) < 1e-12 || side * sign < 0) return false
+    sign = Math.sign(side)
+  }
+  return true
+}
+
 // Restore original OSM bends between two cuts of the same convex face.
 export function interiorBank(a, b, face) {
   if (!a || !b || a.points !== b.points || a.i === b.i) return []
@@ -191,14 +218,7 @@ export function interiorBank(a, b, face) {
   const bends = []
   for (let j = 0; j < count; j++) {
     const p = points[(a.i + (step < 0 ? -1 : 0) + j * step + n) % n]
-    let sign = 0
-    for (let k = 0; k < face.length; k++) {
-      const q = face[k],
-        r = face[(k + 1) % face.length]
-      const side = (r.x - q.x) * (p.z - q.z) - (r.z - q.z) * (p.x - q.x)
-      if (Math.abs(side) < 1e-12 || side * sign < 0) return []
-      sign = Math.sign(side)
-    }
+    if (!insideFace(p, face)) return []
     bends.push(p)
   }
   return bends

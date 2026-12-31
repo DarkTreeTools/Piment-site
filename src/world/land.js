@@ -1042,13 +1042,7 @@ async function buildLand(
       let all = poly.map(bankVertex)
       // The road mesh is clipped separately to keep shoulders dry. Away from it,
       // let actual polygon edges cut the face even when both banks fit inside it.
-      if (
-        poly[0].r == null &&
-        all.some(p => p.dist > -0.34) &&
-        all.some(p => p.dist < 0.6) &&
-        all.every(p => p.limit > 0) &&
-        all.some(p => p.id >= 0)
-      ) {
+      if (poly[0].r == null && all.some(p => p.id >= 0)) {
         const pieces = vectors.trace(all)
         if (pieces) {
           const id = all.find(p => p.id >= 0).id
