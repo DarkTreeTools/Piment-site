@@ -183,7 +183,7 @@ export function riverDye(nx, nz, types, reaches, texture) {
         i,
         {
           depth: 0,
-          phase: k * 0.36,
+          nearMouth: k <= m.jet.length + 2,
           gain: Math.min(1, Math.sqrt((k + 1) / (m.jet.length + 1)), (seeds.length - k) / 12),
         },
       ]),
@@ -191,16 +191,15 @@ export function riverDye(nx, nz, types, reaches, texture) {
     for (let k = 0; k < seeds.length; k++) {
       const i = seeds[k],
         node = nodes.get(i)
-      const { depth, gain, phase } = spread.get(i)
+      const { depth, gain, nearMouth } = spread.get(i)
       const weight = gain * (1 - depth / (1 + m.width * 0.65))
       if (weight <= 0) continue
       node.source = (0.32 + 0.08 * Math.sqrt(m.ratio)) * weight
       node.sourceHue = hue
       node.sourceLoad = node.load + (load - node.load) * gain
-      node.phase = phase
       // Carry the tributary's momentum a short way past the bank.
       const tip = m.jet[0], tail = m.points[Math.min(3, m.points.length - 1)]
-      if (tip != null && phase <= (m.jet.length + 2) * 0.36) {
+      if (tip != null && nearMouth) {
         const dx = tip % nx - tail % nx
         const dy = Math.floor(tip / nx) - Math.floor(tail / nx)
         const length = Math.max(1, Math.hypot(dx, dy))
@@ -211,7 +210,7 @@ export function riverDye(nx, nz, types, reaches, texture) {
       for (const offset of offsets) {
         const j = neighbor(i, offset)
         if (!distances.has(j) || spread.has(j)) continue
-        spread.set(j, { depth: depth + 1, gain, phase })
+        spread.set(j, { depth: depth + 1, gain, nearMouth })
         seeds.push(j)
       }
     }
@@ -232,6 +231,8 @@ export function riverDye(nx, nz, types, reaches, texture) {
     p.cosX = Math.cos(p.x * 0.21)
     p.sinY = Math.sin(p.y * 0.21)
     p.cosY = Math.cos(p.y * 0.21)
+    // Keep eddies away from the feeder core and strongest along the mixing front.
+    p.eddy = 1 - Math.min(0.85, 2.5 * p.source)
   }
   // Upwind transport of excess pigment with weak diffusion. The transverse
   // velocity is the curl of a slowly translating stream function.
@@ -241,8 +242,11 @@ export function riverDye(nx, nz, types, reaches, texture) {
       sy = Math.sin(t * 0.23),
       cy = Math.cos(t * 0.23)
     for (const p of active) {
-      const u = 0.35 * p.u + 0.14 * (p.sinX * cx + p.cosX * sx) * (p.cosY * cy + p.sinY * sy)
-      const v = 0.35 * p.v - 0.14 * (p.cosX * cx - p.sinX * sx) * (p.sinY * cy - p.cosY * sy)
+      // Superpose two divergence-free scales using triple-angle identities.
+      const x = p.sinX * cx + p.cosX * sx, y = p.sinY * cy - p.cosY * sy
+      const ax = p.cosX * cx - p.sinX * sx, by = p.cosY * cy + p.sinY * sy
+      const u = 0.35 * p.u + p.eddy * x * by * (0.078 + 0.09 * (3 - 4*x*x) * (4*by*by - 3))
+      const v = 0.35 * p.v - p.eddy * ax * y * (0.078 + 0.09 * (4*ax*ax - 3) * (3 - 4*y*y))
       const [l, r, a, b] = p.neighbors
       for (let c = 0; c < 2; c++) {
         const k = p.index + c,
@@ -258,8 +262,7 @@ export function riverDye(nx, nz, types, reaches, texture) {
         dye += 0.022 * (left + right + above + below - 4 * center) - p.decay * center
         if (p.source) {
           const target = c ? p.sourceLoad - p.load : p.sourceHue - p.hue
-          const pulse = c ? 0.42 * Math.sin(t * 0.68 + p.phase) : 0
-          dye += p.source * (target * (1 + pulse) - dye)
+          dye += p.source * (target - dye)
         }
         next[k] = dye
       }
