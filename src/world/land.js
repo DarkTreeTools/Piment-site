@@ -145,7 +145,7 @@ async function buildLand(
 
   // Keep polygon shorelines independent of biome pixels and estimated channel widths.
   const shoreCanvas = createCanvas(),
-    res = 2048
+    res = 3072
   shoreCanvas.width = shoreCanvas.height = res
   const banks = shoreCanvas.getContext('2d'),
     mappedTiles = new Set()
@@ -1000,7 +1000,7 @@ async function buildLand(
       function at(a) {
         return (1 - v) * ((1 - u) * a[k] + u * a[k + 1]) + v * ((1 - u) * a[k + cols] + u * a[k + cols + 1])
       }
-      let h = at(level),
+      let h = at(level) - 0.4 * metre * factor,
         cov = at(coverage)
       let id = waterId[k + (u > 0.5 ? 1 : 0) + (v > 0.5 ? cols : 0)]
       if (id < 0)
@@ -1009,7 +1009,9 @@ async function buildLand(
             id = waterId[n]
             break
           }
-      let dist = Math.min(cov - 0.345, 1.03 - Math.abs(at(baseGrade) - at(originalLevel)) / gap)
+      // Follow mapped banks closer to half coverage, preserving narrow channels.
+      const contour = 0.345 + 0.12 * at(mapped) * Math.min(1, Math.max(0, (at(breadth) - 0.26) * 5))
+      let dist = Math.min(cov - contour, 1.03 - Math.abs(at(baseGrade) - at(originalLevel)) / gap)
       if (p.r != null) {
         const edge = (network.halfWidth * 137) / 119,
           away = p.r - edge

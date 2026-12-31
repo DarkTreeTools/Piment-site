@@ -2,6 +2,10 @@
 // transport the two remaining channels (biome tint and suspended sediment).
 export function riverDye(nx, nz, types, reaches, texture) {
   const byId = new Map(reaches.map(r => [r.id, r]))
+  const parent = new Map()
+  for (const r of reaches) {
+    if (r.verified && r.q > (parent.get(r.next)?.q || 0)) parent.set(r.next, r)
+  }
   const pixels = texture.image.data
   const river = (x, y) => {
     if (x < 0 || y < 0 || x >= nx || y >= nz) return -1
@@ -12,7 +16,25 @@ export function riverDye(nx, nz, types, reaches, texture) {
   for (const r of reaches) {
     const main = byId.get(r.next)
     if (!main || !r.verified || !(r.q > 0) || main.q < 1.4 * r.q || !r.segments.length) continue
-    const path = r.sign > 0 ? r.segments : r.segments.slice().reverse()
+    // Short terminal links often end inside the receiving river. Join only
+    // the dominant, comparable-discharge upstream links in downstream order.
+    const path = []
+    const seen = new Set()
+    for (
+      let link = r;
+      link && link.q >= 0.65 * r.q && !seen.has(link.id) && path.length < 80;
+      link = parent.get(link.id)
+    ) {
+      seen.add(link.id)
+      const part =
+        link.sign > 0
+          ? link.segments
+          : link.segments
+              .slice()
+              .reverse()
+              .map(([a, b, c, d]) => [c, d, a, b])
+      path.unshift(...part.slice(-80))
+    }
     const points = []
     // Walk upstream from the junction. A mapped endpoint can lie in the
     // middle of the receiving river, well beyond the actual shoreline.
@@ -22,7 +44,7 @@ export function riverDye(nx, nz, types, reaches, texture) {
         dy = ((d - b) * nz) / 1024
       const steps = Math.ceil(Math.hypot(dx, dy))
       for (let k = 0; k < steps && points.length < 80; k++) {
-        const t = r.sign > 0 ? 1 - k / steps : k / steps
+        const t = 1 - k / steps
         const i = river((a * nx) / 1024 + t * dx, (b * nz) / 1024 + t * dy)
         if (i < 0) {
           if (points.length) break upstreamWalk
@@ -36,7 +58,7 @@ export function riverDye(nx, nz, types, reaches, texture) {
       x = end % nx,
       y = Math.floor(end / nx)
     const [a, b, c, d] = path.at(-1)
-    const endpoint = r.sign > 0 ? [c, d] : [a, b]
+    const endpoint = [c, d]
     if (Math.hypot((endpoint[0] * nx) / 1024 - x, (endpoint[1] * nz) / 1024 - y) > 3) continue
     // First confined cross-section upstream of the open channel.
     // Measure perpendicular to a smoothed local tangent, even around bends.
@@ -60,8 +82,14 @@ export function riverDye(nx, nz, types, reaches, texture) {
           width++
         }
       }
-      if (width > 12) continue
-      mouths.push({ points: points.slice(k), width, q: r.q, ratio: r.q / main.q })
+      if (width > 12 || (width > 6 && k + 8 < points.length && r.q / main.q < 0.03)) continue
+      mouths.push({
+        jet: points.slice(Math.max(0, k - width * 2), k),
+        points: points.slice(k),
+        width,
+        q: r.q,
+        ratio: r.q / main.q,
+      })
       break
     }
   }
@@ -75,7 +103,7 @@ export function riverDye(nx, nz, types, reaches, texture) {
   }
   // Bound the active area and flood only connected water, including side channels.
   for (const m of mouths.sort((a, b) => b.q - a.q).slice(0, 6)) {
-    const radius = Math.min(48, Math.max(10, 7 * m.width))
+    const radius = Math.min(48, Math.max(18, 9 * m.width))
     const queue = [m.points[0]],
       distances = new Map([[queue[0], 0]])
     for (let k = 0; k < queue.length; k++) {
@@ -120,7 +148,7 @@ export function riverDye(nx, nz, types, reaches, texture) {
       load += pixels[4 * i + 3]
     }
     hue /= sample.length
-    load = Math.min(171, 119 + (load / sample.length) * 0.55)
+    load = Math.min(171, 143 + (load / sample.length) * 0.4)
     // Keep the base tint close to the upstream polyline. Competing flood
     // fronts used to cut straight across the receiving river at islands.
     const span = Math.max(2, m.width)
@@ -148,21 +176,42 @@ export function riverDye(nx, nz, types, reaches, texture) {
     }
     // Fill the feeder across its width, feathering upstream. A short flood
     // from the centreline avoids leaking through islands and meanders.
-    const seeds = m.points.filter(i => distances.has(i))
-    const spread = new Map(seeds.map((i, k) => [i, { depth: 0, gain: Math.min(1, (seeds.length - k) / 12) }]))
+    // Taper momentum along the mapped outlet into the receiving current.
+    const seeds = m.jet.concat(m.points).filter(i => distances.has(i))
+    const spread = new Map(
+      seeds.map((i, k) => [
+        i,
+        {
+          depth: 0,
+          phase: k * 0.36,
+          gain: Math.min(1, Math.sqrt((k + 1) / (m.jet.length + 1)), (seeds.length - k) / 12),
+        },
+      ]),
+    )
     for (let k = 0; k < seeds.length; k++) {
       const i = seeds[k],
         node = nodes.get(i)
-      const { depth, gain } = spread.get(i)
+      const { depth, gain, phase } = spread.get(i)
       const weight = gain * (1 - depth / (1 + m.width * 0.65))
       if (weight <= 0) continue
-      node.source = (0.18 + 0.21 * Math.sqrt(m.ratio)) * weight
+      node.source = (0.32 + 0.08 * Math.sqrt(m.ratio)) * weight
       node.sourceHue = hue
       node.sourceLoad = node.load + (load - node.load) * gain
+      node.phase = phase
+      // Carry the tributary's momentum a short way past the bank.
+      const tip = m.jet[0], tail = m.points[Math.min(3, m.points.length - 1)]
+      if (tip != null && phase <= (m.jet.length + 2) * 0.36) {
+        const dx = tip % nx - tail % nx
+        const dy = Math.floor(tip / nx) - Math.floor(tail / nx)
+        const length = Math.max(1, Math.hypot(dx, dy))
+        const blend = 0.85 * Math.sqrt(weight)
+        node.u += (dx / length - node.u) * blend
+        node.v += (dy / length - node.v) * blend
+      }
       for (const offset of offsets) {
         const j = neighbor(i, offset)
         if (!distances.has(j) || spread.has(j)) continue
-        spread.set(j, { depth: depth + 1, gain })
+        spread.set(j, { depth: depth + 1, gain, phase })
         seeds.push(j)
       }
     }
@@ -192,8 +241,8 @@ export function riverDye(nx, nz, types, reaches, texture) {
       sy = Math.sin(t * 0.23),
       cy = Math.cos(t * 0.23)
     for (const p of active) {
-      const u = 0.29 * p.u + 0.115 * (p.sinX * cx + p.cosX * sx) * (p.cosY * cy + p.sinY * sy)
-      const v = 0.29 * p.v - 0.115 * (p.cosX * cx - p.sinX * sx) * (p.sinY * cy - p.cosY * sy)
+      const u = 0.35 * p.u + 0.14 * (p.sinX * cx + p.cosX * sx) * (p.cosY * cy + p.sinY * sy)
+      const v = 0.35 * p.v - 0.14 * (p.cosX * cx - p.sinX * sx) * (p.sinY * cy - p.cosY * sy)
       const [l, r, a, b] = p.neighbors
       for (let c = 0; c < 2; c++) {
         const k = p.index + c,
@@ -206,10 +255,11 @@ export function riverDye(nx, nz, types, reaches, texture) {
           center +
           Math.abs(u) * ((u > 0 ? left : right) - center) +
           Math.abs(v) * ((v > 0 ? above : below) - center)
-        dye += 0.032 * (left + right + above + below - 4 * center) - p.decay * center
+        dye += 0.022 * (left + right + above + below - 4 * center) - p.decay * center
         if (p.source) {
           const target = c ? p.sourceLoad - p.load : p.sourceHue - p.hue
-          dye += p.source * (target - dye)
+          const pulse = c ? 0.42 * Math.sin(t * 0.68 + p.phase) : 0
+          dye += p.source * (target * (1 + pulse) - dye)
         }
         next[k] = dye
       }

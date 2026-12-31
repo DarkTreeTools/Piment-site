@@ -328,6 +328,7 @@ function riverInk(nx, nz, types, dir, rates, reaches = [], cover = []) {
         known[j] = 1
         fringe.push(j)
         if (depth >= 2 || types[j] === 3) pixels.copyWithin(4*j,4*i,4*i+4)
+        else pixels[4*j+3] = pixels[4*i+3]
       }
     }
   }
@@ -531,9 +532,9 @@ function waterMaterial(sea = false, waterData = null) {
 
  // Suspended dye: a separate concentration field, independent of bed depth.
  // Existing advected normals lightly break up the wash without long streaks.
- float dyeLoad=min(1.,flowSample.a*1.5)*riverClass;
- float concentration=dyeLoad*clamp(.78+.14*swell.x+.10*swell.y,.66,.89);
- vec3 dyeColor=mix(vec3(.032,.152,.135),vec3(.25,.166,.067),dyeLoad);
+ float dyeLoad=smoothstep(.035,.78,flowSample.a)*riverClass;
+ float concentration=dyeLoad*(1.55-.77*dyeLoad)*clamp(1.+.14*swell.x+.10*swell.y,.86,1.1);
+ vec3 dyeColor=mix(vec3(.064,.194,.164),vec3(.238,.192,.112),dyeLoad);
  pigment=mix(pigment,dyeColor,concentration);
  pigment*=1.-.14*(1.-smoothstep(0.,.024,vColor.r));
  pigment*=waterDay*(1.-.42*cloudVeil);
