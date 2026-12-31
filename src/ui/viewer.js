@@ -115,8 +115,8 @@ function updateTime() {
     const dt = Math.min(250, now - lastTick) * 0.001 * Number(wind.value)
     if (movingClouds()) windTime += dt
     if (!reduceMotion.matches) {
-      waterWind.value.x += .038 * dt
-      waterWind.value.y -= .016 * dt
+      waterWind.value.x += 0.038 * dt
+      waterWind.value.y -= 0.016 * dt
     }
   }
   lastTick = lastRendered = now
@@ -196,7 +196,7 @@ function setRelief(value) {
 }
 const aoToggle = $('aoToggle')
 const hydroToggle = $('hydroToggle')
-const hydroDebug = state.S.userData.hydroDebug = { value: false }
+const hydroDebug = (state.S.userData.hydroDebug = { value: false })
 hydroToggle.onclick = () => {
   hydroDebug.value = !hydroDebug.value
   hydroToggle.setAttribute('aria-pressed', String(hydroDebug.value))
@@ -496,7 +496,8 @@ function draw() {
   }
   state.C.updateMatrixWorld()
   refreshClouds()
-  updateSectors(state.detailSpec?.land, state.C, state.R.shadowMap.needsUpdate)
+  // Le niveau de détail dépend de la taille des cellules dans le tampon de dessin.
+  updateSectors(state.detailSpec?.land, state.C, state.R.shadowMap.needsUpdate, state.R.domElement.height)
   const proj = new T.Matrix4().multiplyMatrices(state.C.projectionMatrix, state.C.matrixWorldInverse),
     v = new V()
   function projectIntoView(p) {

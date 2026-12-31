@@ -23,7 +23,7 @@ import { resolveChannels } from './hydrology.js'
 import { paintShoals, shelfRange } from './shoals.js'
 import { groundMaterial } from '../engine/ground.js'
 import { indexSurface } from '../engine/surface-bvh.js'
-import { installSectors } from '../engine/sectors.js'
+import { installSectors, sectorKey } from '../engine/sectors.js'
 import { identifyDecks } from './bridges.js'
 import { gradeRoads } from './roads.js'
 import { contactSize, terrainContacts, deckContacts, applyContacts } from './occlusion.js'
@@ -147,7 +147,12 @@ async function buildLand(
   // Keep polygon shorelines independent of biome pixels and estimated channel widths.
   const shoreCanvas = createCanvas(),
     res = 3072
-  const vectors = shoreVectors(mapWidth, mapDepth, 4 * Math.round(mapWidth * 10), 4 * Math.round(mapDepth * 10))
+  const vectors = shoreVectors(
+    mapWidth,
+    mapDepth,
+    4 * Math.round(mapWidth * 10),
+    4 * Math.round(mapDepth * 10),
+  )
   shoreCanvas.width = shoreCanvas.height = res
   const banks = shoreCanvas.getContext('2d'),
     mappedTiles = new Set()
@@ -751,8 +756,8 @@ async function buildLand(
     for (let k = 0; k < N; k++) {
       if (breadth[k] > 0.42 || field[k] > 0.78) continue
       let fade = Math.min(1, (0.42 - breadth[k]) / 0.16)
-      const support = k > cols && k < N - cols - 1 && k % cols && (k + 1) % cols
-        ? channelSupport(channel, k, cols) : 0
+      const support =
+        k > cols && k < N - cols - 1 && k % cols && (k + 1) % cols ? channelSupport(channel, k, cols) : 0
       let target = Math.max(support * (1 - (bankDetail?.[k] || 0)), Math.min(0.85, oldFlow[k] * 1.28)) * fade
       if (target <= field[k]) continue
       let id = priorIds[k]
@@ -818,17 +823,17 @@ async function buildLand(
     const pending = []
     for (let k = 0; k < N; k++) {
       mask[k] = coverage[k] > 0.8 ? 1 : 0
-      if (coverage[k] <= .345 || !unresolved(k)) continue
-      for (const j of [k-1,k+1,k-cols,k+cols]) {
-        if (coverage[j] > .345 && Math.abs(k%cols-j%cols)<=1 && !unresolved(j)) {
+      if (coverage[k] <= 0.345 || !unresolved(k)) continue
+      for (const j of [k - 1, k + 1, k - cols, k + cols]) {
+        if (coverage[j] > 0.345 && Math.abs((k % cols) - (j % cols)) <= 1 && !unresolved(j)) {
           pending.push(j)
           break
         }
       }
     }
     for (const k of pending) {
-      for (const j of [k-1,k+1,k-cols,k+cols]) {
-        if (coverage[j] > .345 && Math.abs(k%cols-j%cols)<=1 && unresolved(j)) {
+      for (const j of [k - 1, k + 1, k - cols, k + cols]) {
+        if (coverage[j] > 0.345 && Math.abs((k % cols) - (j % cols)) <= 1 && unresolved(j)) {
           waterId[j] = waterId[k]
           pending.push(j)
         }
@@ -938,7 +943,8 @@ async function buildLand(
           left = dir === 1 ? x > 0 : x < cols - 1,
           right = dir === 1 ? x < cols - 1 : x > 0
         // Keep the source bank of the winning distance, including diagonals.
-        let t = offshore[k], source = k
+        let t = offshore[k],
+          source = k
         if (left && offshore[k - dir] + stepX < t) {
           source = k - dir
           t = offshore[source] + stepX
@@ -963,21 +969,28 @@ async function buildLand(
     }
     // Signed washes: vegetation vs stone, sand vs silt. Average adjacent
     // land cells only, as the fine shoreline can cut across a coarse water cell.
-    const green = new Int8Array(N), substrate = new Int8Array(N), steepness = new Uint8Array(N)
+    const green = new Int8Array(N),
+      substrate = new Int8Array(N),
+      steepness = new Uint8Array(N)
     const plants = [0, 0, 38, 58, -100, 45, 82, 100, 5, -8, -88, 0, -48, -70, 85, 64, 76]
     const earth = [0, 0, 25, 8, 0, -95, -65, -42, -100, 100, 8, 0, 0, 0, -12, -20, -16]
     for (let k = 0; k < N; k++) {
       if (offshore[k] > shelfRange || (!offshore[k] && !coverage[k])) continue
       const q = shoreSource[k]
       if (!offshore[q] && !green[q] && !substrate[q]) {
-        const x = (q % cols) / 2, z = Math.floor(q / cols) / 2
-        let g = 0, s = 0, slopeSum = 0, weight = 0
-        for (let j = Math.max(0, Math.floor(z)-1); j <= Math.min(nz-1, Math.floor(z)+1); j++)
-          for (let i = Math.max(0, Math.floor(x)-1); i <= Math.min(nx-1, Math.floor(x)+1); i++) {
-            const index = j * nx + i, cover = coverMap[index]
+        const x = (q % cols) / 2,
+          z = Math.floor(q / cols) / 2
+        let g = 0,
+          s = 0,
+          slopeSum = 0,
+          weight = 0
+        for (let j = Math.max(0, Math.floor(z) - 1); j <= Math.min(nz - 1, Math.floor(z) + 1); j++)
+          for (let i = Math.max(0, Math.floor(x) - 1); i <= Math.min(nx - 1, Math.floor(x) + 1); i++) {
+            const index = j * nx + i,
+              cover = coverMap[index]
             if (cover === 1) continue
             const h = habitatIds[index]
-            const w = 1 / (.25 + (i+.5-x)**2 + (j+.5-z)**2)
+            const w = 1 / (0.25 + (i + 0.5 - x) ** 2 + (j + 0.5 - z) ** 2)
             g += w * (h ? plants[h] : cover === 3 ? -55 : 0)
             s += w * (h ? earth[h] : cover === 4 ? -52 : 0)
             slopeSum += w * bankSlope[index]
@@ -993,8 +1006,20 @@ async function buildLand(
     }
     // The nearest-bank indices are no longer needed. Reuse their storage.
     const bedTint = new Uint8Array(shoreSource.buffer, N, N)
-    const shoals = paintShoals(cols, rows, stepX, stepZ, offshore, steepness, substrate,
-      waterId, waterTypes, ink?.image.data, new Uint8Array(shoreSource.buffer, 0, N), bedTint)
+    const shoals = paintShoals(
+      cols,
+      rows,
+      stepX,
+      stepZ,
+      offshore,
+      steepness,
+      substrate,
+      waterId,
+      waterTypes,
+      ink?.image.data,
+      new Uint8Array(shoreSource.buffer, 0, N),
+      bedTint,
+    )
     const shoreIndices = []
     function bankVertex(p) {
       let u = Math.max(0, Math.min(cols - 1, (p.x / mapWidth + 0.5) * (cols - 1))),
@@ -1032,8 +1057,17 @@ async function buildLand(
         }
       }
       return {
-        x: p.x, z: p.z, y: p.y, h, dist: Math.min(cov - 0.345, limit), limit, id,
-        seaM: at(offshore), green: at(green), substrate: at(substrate), shelf: at(shoals),
+        x: p.x,
+        z: p.z,
+        y: p.y,
+        h,
+        dist: Math.min(cov - 0.345, limit),
+        limit,
+        id,
+        seaM: at(offshore),
+        green: at(green),
+        substrate: at(substrate),
+        shelf: at(shoals),
         tint: at(bedTint),
       }
     }
@@ -1218,16 +1252,29 @@ async function buildLand(
       if (k >= 0) palette[k] = color
       return num++
     }
+    // Début des huit triangles d’une cellule ordinaire, sinon -1.
+    const cellStart = new Int32Array(nx * nz).fill(-1)
     for (let j = 0; j < nz; j++)
       for (let i = 0; i < nx; i++) {
         const cell = j * nx + i
+        const first = used
+        let plain = true
         let color = landColors[cell]
         localFinish = surfaces[coverMap[cell]] ?? surfaces[0]
         // A vector bank may expose dry ground inside a coarse water cell.
         // Match both the colour and the material of the adjoining land.
         if (!color) {
-          for (const q of [cell-1,cell+1,cell-nx,cell+nx,cell-nx-1,cell-nx+1,cell+nx-1,cell+nx+1]) {
-            if (!landColors[q] || Math.abs(q % nx - i) > 1) continue
+          for (const q of [
+            cell - 1,
+            cell + 1,
+            cell - nx,
+            cell + nx,
+            cell - nx - 1,
+            cell - nx + 1,
+            cell + nx - 1,
+            cell + nx + 1,
+          ]) {
+            if (!landColors[q] || Math.abs((q % nx) - i) > 1) continue
             color = landColors[q]
             localFinish = surfaces[coverMap[q]] ?? surfaces[0]
             break
@@ -1241,14 +1288,19 @@ async function buildLand(
                 ((2 * i + x + 0.5) / (cols - 1) - 0.5) * mapWidth,
                 ((2 * j + y + 0.5) / (rows - 1) - 0.5) * mapDepth,
               )
-            )
+            ) {
+              plain = false
               continue
-            let shore = !landColors[cell] || coast[k] || coast[k + 1] || coast[k + cols] || coast[k + cols + 1]
+            }
+            let shore =
+              !landColors[cell] || coast[k] || coast[k + 1] || coast[k + cols] || coast[k + cols + 1]
             if (paving?.cells.has(k)) {
+              plain = false
               paving.cut(k, color || 0x91ac64, extra, false, shore ? bankFace : null)
               continue
             }
             if (shore) {
+              plain = false
               let a = shorePoint(k),
                 b = shorePoint(k + 1),
                 c = shorePoint(k + cols),
@@ -1268,6 +1320,60 @@ async function buildLand(
             indices[used++] = c
             indices[used++] = e
           }
+        if (plain && used - first === 24) cellStart[cell] = first
+      }
+    // Niveau de détail des vues lointaines. Une cellule ordinaire devient deux
+    // triangles sur ses coins. Face à une cellule détaillée, un éventail garde le
+    // milieu de l’arête commune : aucune jonction en T, donc aucune fissure.
+    // Les sommets restent ceux de la grille complète (couleurs, finitions, hauteurs).
+    // Chaque secteur choisit son niveau : une arête entre deux secteurs garde
+    // aussi son milieu, et les triangles d’une cellule restent dans un seul secteur.
+    const coarse = [],
+      coarseAnchor = [],
+      replacedCells = []
+    const sectorOf = s => sectorKey(xyz[3 * indices[s]], xyz[3 * indices[s] + 2])
+    const plainAt = (i, j, key) =>
+      i >= 0 &&
+      j >= 0 &&
+      i < nx &&
+      j < nz &&
+      cellStart[j * nx + i] >= 0 &&
+      sectorOf(cellStart[j * nx + i]) === key
+    for (let j = 0; j < nz; j++)
+      for (let i = 0; i < nx; i++) {
+        const s = cellStart[j * nx + i]
+        if (s < 0) continue
+        const key = sectorOf(s)
+        // Sommets de la cellule, lignes puis colonnes, relus dans l’ordre d’émission.
+        const g00 = indices[s],
+          g10 = indices[s + 1],
+          g01 = indices[s + 2],
+          g11 = indices[s + 5],
+          g02 = indices[s + 8],
+          g12 = indices[s + 11],
+          g20 = indices[s + 13],
+          g21 = indices[s + 17],
+          g22 = indices[s + 23]
+        const left = !plainAt(i - 1, j, key),
+          right = !plainAt(i + 1, j, key),
+          top = !plainAt(i, j - 1, key),
+          bottom = !plainAt(i, j + 1, key)
+        if (left && right && top && bottom) continue
+        const before = coarse.length
+        if (!(left || right || top || bottom)) coarse.push(g00, g20, g02, g02, g20, g22)
+        else {
+          const loop = [g00]
+          if (left) loop.push(g10)
+          loop.push(g20)
+          if (bottom) loop.push(g21)
+          loop.push(g22)
+          if (right) loop.push(g12)
+          loop.push(g02)
+          if (top) loop.push(g01)
+          for (let t = 0; t < loop.length; t++) coarse.push(g11, loop[t], loop[(t + 1) % loop.length])
+        }
+        for (let t = before; t < coarse.length; t += 3) coarseAnchor.push(g00)
+        replacedCells.push(s)
       }
     vectors.clear()
     let g = new T.BufferGeometry()
@@ -1286,6 +1392,22 @@ async function buildLand(
     g.setAttribute('position', new T.BufferAttribute(xyz.slice(0, num * 3), 3))
     g.setAttribute('color', new T.BufferAttribute(rgb.slice(0, num * 3), 3, true))
     g.setIndex(new T.BufferAttribute(indices.slice(0, used), 1))
+    // Les triangles de grille gardent leur position : les rives et les chaussées
+    // sont ajoutées après eux. La surface de pointage garde la grille complète.
+    const replaced = new Uint8Array(used / 3),
+      anchor = new Uint32Array(used / 3)
+    for (const s of replacedCells) {
+      replaced.fill(1, s / 3, s / 3 + 8)
+      anchor.fill(indices[s], s / 3, s / 3 + 8)
+    }
+    g.userData.lod = {
+      coarse: Uint32Array.from(coarse),
+      coarseAnchor: Uint32Array.from(coarseAnchor),
+      replaced,
+      anchor,
+      materialIndex: 0,
+      quad: Math.max(mapWidth / (cols - 1), mapDepth / (rows - 1)),
+    }
     g.computeVertexNormals()
     let mat = groundMaterial(interval * metre * factor, min / interval)
     mat.flatShading = true
