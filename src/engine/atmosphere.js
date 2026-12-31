@@ -108,6 +108,19 @@ function prepareMist(scene) {
    sunThrough*=1.-cloudAmount*highShadow*shade.b;
    #ifdef WATER_CLOUD_LIGHT
    waterSunlight=sunThrough;
+   #ifdef USE_COLOR
+   // Undo the solar projection of the high cloud layer at the reflected ray.
+   if(highShadow>0.){
+     vec3 ray=reflect(-waterView,waveUp)*mat3(viewMatrix);
+     float height=max(0.,shadowPlane.y+3.5-surfaceWorld.y);
+     vec2 offset=ray.xz/max(.15,ray.y)-waterSun.xz*inversesqrt(waterSun.y*waterSun.y+.06);
+     vec2 uv=shadowUV+offset*(height*shadowPlane.x);
+     vec2 rim=abs(uv-.5);
+     float fade=1.-smoothstep(.43,.495,max(rim.x,rim.y));
+     vec2 tile=vec2(0.,shadowAtlas.y)+shadowAtlas.zw*clamp(uv,.005,.995);
+     waterCloud=textureLod(cloudImage,tile,0.).b*fade*cloudAmount*smoothstep(.02,.17,ray.y);
+   }
+   #endif
    #endif
    reflectedLight.directDiffuse*=sunThrough;
    reflectedLight.directSpecular*=sunThrough;

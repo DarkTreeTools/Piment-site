@@ -443,6 +443,7 @@ function waterMaterial(sea = false, waterData = null) {
  #endif
  vec3 waterView=normalize(vViewPosition);
  float waterSunlight=1.;
+ float waterCloud=0.;
  // Crossfade two advected normals so bends never stretch the pattern indefinitely.
  vec2 streamUV=lakePos.xz*riverUV.xy+riverUV.zw;
  vec4 flowSample=texture2D(currentMap,streamUV);
@@ -554,6 +555,8 @@ function waterMaterial(sea = false, waterData = null) {
  skyReturn*=.84+.34*facing2;
  vec3 silver=vec3(.72,.83,.89)*dot(skyReturn,vec3(.2126,.7152,.0722));
  skyReturn=mix(skyReturn,silver,.75*cloudVeil);
+ vec3 cloudPearl=mix(vec3(.83,.92,1.),vec3(1.,.68,.47),duskBand*facing2);
+ skyReturn=mix(skyReturn,cloudPearl*waterDay,.29*waterCloud);
  // Schlick for air/water, with a small mid-angle lift for the miniature.
  float waterEdge=1.-clamp(abs(dot(waterView,waveUp)),0.,1.);
  float edge2=waterEdge*waterEdge;
@@ -569,6 +572,8 @@ function waterMaterial(sea = false, waterData = null) {
  vec3 reflectedSun=reflect(-directionalLights[0].direction,waterUp);
  float alignment=clamp(dot(waterView,reflectedSun),0.,1.);
  float glint=.032*pow(alignment,240.)+.92*pow(alignment,2200.);
+ // Sparse moving highlights on the existing crests, close to the sun only.
+ glint+=.085*fleck*fleck*smoothstep(.981,.999,alignment)*smoothstep(.01,.16,waterSun.y);
  outgoingLight+=directionalLights[0].color*glint*waterSunlight;
  #endif
  #ifdef USE_COLOR
