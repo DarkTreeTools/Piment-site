@@ -198,9 +198,10 @@ export function riverDye(nx, nz, types, reaches, texture) {
       node.sourceHue = hue
       node.sourceLoad = node.load + (load - node.load) * gain
       // Carry the tributary's momentum a short way past the bank.
-      const tip = m.jet[0], tail = m.points[Math.min(3, m.points.length - 1)]
+      const tip = m.jet[0],
+        tail = m.points[Math.min(3, m.points.length - 1)]
       if (tip != null && nearMouth) {
-        const dx = tip % nx - tail % nx
+        const dx = (tip % nx) - (tail % nx)
         const dy = Math.floor(tip / nx) - Math.floor(tail / nx)
         const length = Math.max(1, Math.hypot(dx, dy))
         const blend = 0.85 * Math.sqrt(weight)
@@ -243,12 +244,18 @@ export function riverDye(nx, nz, types, reaches, texture) {
       cy = Math.cos(t * 0.23)
     for (const p of active) {
       // Superpose two divergence-free scales using triple-angle identities.
-      const x = p.sinX * cx + p.cosX * sx, y = p.sinY * cy - p.cosY * sy
-      const ax = p.cosX * cx - p.sinX * sx, by = p.cosY * cy + p.sinY * sy
-      // Each scale contributes at most its amplitude to |u| + |v|.
-      // Keep their sum below 0.30 to leave room for transport and diffusion.
-      const u = 0.35 * p.u + p.eddy * x * by * (0.13 + 0.16 * (3 - 4*x*x) * (4*by*by - 3))
-      const v = 0.35 * p.v - p.eddy * ax * y * (0.13 + 0.16 * (4*ax*ax - 3) * (3 - 4*y*y))
+      const x = p.sinX * cx + p.cosX * sx,
+        y = p.sinY * cy - p.cosY * sy
+      const ax = p.cosX * cx - p.sinX * sx,
+        by = p.cosY * cy + p.sinY * sy
+      const u = 0.35 * p.u + p.eddy * x * by * (0.195 + 0.24 * (3 - 4 * x * x) * (4 * by * by - 3))
+      const v = 0.35 * p.v - p.eddy * ax * y * (0.195 + 0.24 * (4 * ax * ax - 3) * (3 - 4 * y * y))
+      // Keep the upwind stencil convex even when both eddies align with the current.
+      const speed = Math.abs(u) + Math.abs(v)
+      const budget = 1 - 4 * 0.017 - p.decay
+      const scale = speed > budget ? budget / speed : 1
+      const wx = Math.abs(u) * scale,
+        wy = Math.abs(v) * scale
       const [l, r, a, b] = p.neighbors
       for (let c = 0; c < 2; c++) {
         const k = p.index + c,
@@ -257,10 +264,7 @@ export function riverDye(nx, nz, types, reaches, texture) {
           right = r < 0 ? 0 : current[r + c]
         const above = a < 0 ? 0 : current[a + c],
           below = b < 0 ? 0 : current[b + c]
-        let dye =
-          center +
-          Math.abs(u) * ((u > 0 ? left : right) - center) +
-          Math.abs(v) * ((v > 0 ? above : below) - center)
+        let dye = center + wx * ((u > 0 ? left : right) - center) + wy * ((v > 0 ? above : below) - center)
         dye += 0.017 * (left + right + above + below - 4 * center) - p.decay * center
         if (p.source) {
           const target = c ? p.sourceLoad - p.load : p.sourceHue - p.hue
