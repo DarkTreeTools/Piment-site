@@ -3,7 +3,7 @@ import { localOffset } from '../geo.js'
 // Formats XML lus en mémoire. Aucune résolution de lien distant KML.
 function readSegments(doc, all) {
   const root = doc.documentElement.localName
-  const value = (node, key) => all(node, key)[0]?.textContent.trim()
+  const value = (node, key) => node.getElementsByTagNameNS('*', key)[0]?.textContent.trim()
   if (root === 'TrainingCenterDatabase') {
     return all(doc, 'Track').map(track =>
       all(track, 'Trackpoint')
@@ -28,15 +28,24 @@ function readSegments(doc, all) {
   }
   if (root !== 'gpx') throw Error('Format inconnu. Utilise un GPX, TCX ou KML.')
   const tracks = all(doc, 'trkseg')
-  return (tracks.length ? tracks : all(doc, 'rte')).map(seg =>
-    all(seg, tracks.length ? 'trkpt' : 'rtept').map(p => ({
-      lat: p.getAttribute('lat')?.trim(),
-      lon: p.getAttribute('lon')?.trim(),
-      e: value(p, 'ele'),
-      time: value(p, 'time'),
-    })),
-  )
+  const tag = tracks.length ? 'trkpt' : 'rtept'
+  // Consume the native XML collection directly. A long activity may have
+  // hundreds of thousands of samples, including timestamp and sensor tags.
+  function* points(seg) {
+    let first = true
+    for (const p of seg.getElementsByTagNameNS('*', tag)) {
+      yield {
+        lat: p.getAttribute('lat')?.trim(),
+        lon: p.getAttribute('lon')?.trim(),
+        e: value(p, 'ele'),
+        time: first ? value(p, 'time') : null,
+      }
+      first = false
+    }
+  }
+  return (tracks.length ? tracks : all(doc, 'rte')).map(points)
 }
+
 function parseGPX(xml, Parser = DOMParser) {
   const doc = new Parser().parseFromString(xml, 'application/xml'),
     all = (el, key) => Array.from(el.getElementsByTagNameNS('*', key))
@@ -51,6 +60,7 @@ function parseGPX(xml, Parser = DOMParser) {
     prev
   const groups = parts
     .map(seg => {
+      const before = { prev, x, z, valid, lo, hi }
       let first = true,
         out = []
       for (let { lat, lon, e, time } of seg) {
@@ -85,6 +95,8 @@ function parseGPX(xml, Parser = DOMParser) {
         out.push(prev)
         first = false
       }
+      // Discarded one-point segments must not influence the profile or origin.
+      if (out.length < 2) ({ prev, x, z, valid, lo, hi } = before)
       return out
     })
     .filter(g => g.length > 1)

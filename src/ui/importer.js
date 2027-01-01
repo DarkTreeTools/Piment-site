@@ -43,6 +43,14 @@ const prepSteps = [
   [94, 'Clipping in…'],
   [100, 'Let’s ride!'],
 ]
+// Keep the decoded XML and the parser document out of the asynchronous
+// landscape build. A newly selected file may supersede a pending read.
+async function readRoute(source, signal) {
+  const xml = typeof source === 'string' ? source : await source.text()
+  signal.throwIfAborted()
+  return parseGPX(xml)
+}
+
 async function importWithRelief(source, selectedAt) {
   activeImport?.abort()
   const controller = new AbortController()
@@ -71,10 +79,11 @@ async function importWithRelief(source, selectedAt) {
   for (let el of document.querySelectorAll('header,aside,nav,section,#map')) el.inert = true
   try {
     await paintFrame()
-    if (source.size > 15000000) throw Error('Choisis un fichier de moins de 15 Mo.')
+    signal.throwIfAborted()
+    const maxMB = /\.gpx$/i.test(source.name) ? 32 : 15
+    if (source.size > maxMB * 1000000) throw Error(`Choisis un fichier de ${maxMB} Mo ou moins.`)
     const read = timing.begin('Lecture et analyse du fichier')
-    const xml = typeof source === 'string' ? source : await source.text()
-    const parsed = parseGPX(xml)
+    const parsed = await readRoute(source, signal)
     read()
     if (importId !== state.importNumber) return
     let terrain = null,
