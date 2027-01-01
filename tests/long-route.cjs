@@ -8,12 +8,28 @@ const origin = 'http://127.0.0.1:43883'
 async function main() {
   const steps = Number(process.argv[2] || 100000)
   const repeat = Number(process.argv[3] || 1)
-  assert.ok(Number.isInteger(steps) && steps > 0 && steps <= 200000)
+  assert.ok(Number.isInteger(steps) && steps > 0 && steps <= 185000)
   assert.ok(Number.isInteger(repeat) && repeat > 0)
+  const terrain = process.argv[4] || 'fallback'
+  assert.ok(['fallback', 'dem', 'missing'].includes(terrain))
   const browser = await chromium.launch({channel:'chrome'})
   try {
     const page = await browser.newPage({viewport:{width:1366,height:768},reducedMotion:'reduce'})
     const errors = []
+    // Lossless Terrarium tile with matching edges. No external service is contacted.
+    const tile = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 256
+      const context = canvas.getContext('2d')
+      const image = context.createImageData(256,256)
+      for (let y=0; y<256; y++) for (let x=0; x<256; x++) {
+        const h = 32768 + 500 + 300*Math.sin(x*Math.PI/128)*Math.cos(y*Math.PI/128)
+        image.data.set([h>>8, h&255, (h*256)&255, 255], 4*(x+y*256))
+      }
+      context.putImageData(image, 0, 0)
+      return canvas.toDataURL().split(',')[1]
+    })
+    let requests = 0
     page.on('pageerror', e => errors.push(String(e)))
     page.on('console', message => {
       if (/THREE.WebGLProgram: Shader Error|GL_INVALID|context lost/i.test(message.text()))
@@ -21,6 +37,11 @@ async function main() {
     })
     await page.context().route('**/*', async route => {
       const url = new URL(route.request().url())
+      if (url.href.startsWith('https://s3.amazonaws.com/elevation-tiles-prod/terrarium/')) {
+        requests++
+        if (terrain === 'dem' || (terrain === 'missing' && requests > 1))
+          return route.fulfill({body:Buffer.from(tile,'base64'), contentType:'image/png', headers:{'access-control-allow-origin':'*'}})
+      }
       if (url.origin !== origin) return route.fulfill({status:404,body:''})
       const file = path.resolve('.' + decodeURIComponent(url.pathname))
       if (!file.startsWith(process.cwd()+path.sep) || url.pathname.includes('/.')) return route.abort()
@@ -88,7 +109,9 @@ async function main() {
       },input.start)
       await client.send('HeapProfiler.collectGarbage')
       const heap=await client.send('Runtime.getHeapUsage')
-      console.log(JSON.stringify({pass,points:steps+1,bytes:input.bytes,...result,heap:heap.usedSize,buffers:heap.backingStorageSize}))
+      console.log(JSON.stringify({pass,terrain,requests,points:steps+1,bytes:input.bytes,...result,heap:heap.usedSize,buffers:heap.backingStorageSize}))
+      assert.ok(requests > 0)
+      assert.equal(result.local, terrain === 'fallback' || (terrain === 'missing' && pass === 1))
       assert.equal(result.notice,'')
       assert.equal(result.title,'Test '+pass)
       assert.ok(Math.abs(result.km-1000)<.01)

@@ -18,3 +18,20 @@ Le serveur virtuel expose limitZoom et neutralise les demandes de dessin concurr
 Après 35 images de stabilisation, le premier dézoom préchauffe les programmes et relève certains appels WebGL lents. Les quatre suivants sont mesurés sans ces sondes. Chaque dézoom compte 120 images, suivies de 30 images de retour exclues. Le JSON mesure du début de draw au prochain rappel du navigateur. La colonne interval du CSV concerne l’image précédente. CPU inclut les attentes de soumission. GPU provient des requêtes asynchrones du panneau. Les percentiles utilisent le rang supérieur. Les octets de géométrie et texture sont les estimations partielles du panneau.
 
 Les sept captures et le relevé des instances sont pris sur un passage séparé. Les sphères englobantes des végétaux sont testées contre le champ de la caméra principale, sans occlusion. Les résultats comptent les soumissions par modèle, hors ombres. Le vent et l’eau animés ne permettent pas de comparer ces captures pixel par pixel sans synchronisation supplémentaire.
+
+## Traces de 1 000 km
+
+Ces commandes testent le sélecteur de fichier avec des GPX synthétiques de 1 000 km. Aucun fichier personnel ni accès aux services distants n’est nécessaire. Les arguments indiquent le nombre d’intervalles, le nombre d’imports consécutifs dans la même page, puis le scénario. La trace contient un point de plus que le nombre d’intervalles.
+
+```sh
+node tests/long-route.cjs 100000 2 fallback
+node tests/long-route.cjs 100000 2 dem
+node tests/long-route.cjs 100000 2 missing
+node tests/long-route.cjs 184000 12 fallback
+```
+
+- `fallback` bloque les tuiles pour contrôler le relief estimé.
+- `dem` fournit des tuiles PNG Terrarium synthétiques. Le navigateur décode et assemble les altitudes.
+- `missing` retire la première tuile, puis permet sa lecture au prochain import. Le test vérifie le passage du relief estimé au relief simulé.
+
+Chaque ligne JSON indique la taille du GPX, la durée jusqu’à la disponibilité des commandes, le pas de grille en mètres, le nombre de géométries et de textures comptées par Three.js et la mémoire JavaScript après collecte. Les requêtes de tuiles sont cumulées. Les nombres de géométries et de textures ne mesurent pas les octets en mémoire vidéo. Les tests vérifient le kilométrage, le profil, le quadtree et les erreurs WebGL. Ils ne mesurent ni le débit des services ni la qualité d’un recalage routier réel.
