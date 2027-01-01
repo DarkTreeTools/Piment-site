@@ -12,9 +12,12 @@ uniform mat4 inverseProjection;
 uniform vec2 pixel;
 uniform float reach;
 varying vec2 coord;
+// Inverse d’une projection perspective : seuls ces termes sont non nuls.
+// Même résultat que inverseProjection*vec4(ndc,1.), en trois fois moins d’opérations.
 vec3 reconstruct(vec2 uv,float d){
- vec4 p=inverseProjection*vec4(uv*2.-1.,d*2.-1.,1.);
- return p.xyz/p.w;
+ vec2 xy=(uv*2.-1.)*vec2(inverseProjection[0][0],inverseProjection[1][1])+inverseProjection[3].xy;
+ float w=(d*2.-1.)*inverseProjection[2][3]+inverseProjection[3][3];
+ return vec3(xy,inverseProjection[3][2])/w;
 }
 // Integral of cos(theta-n)*sin(theta) from zero to angle.
 float arc(float angle,float n){
