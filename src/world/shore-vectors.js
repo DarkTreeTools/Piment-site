@@ -1,3 +1,23 @@
+// Check the cut before writing any vertex. A partial triangulation would
+// otherwise leave a permanent opening even at the highest terrain detail.
+export function completeCut(face, pieces, triangulate) {
+  const area = (a,b,c) => (b.z-a.z)*(c.x-a.x)-(b.x-a.x)*(c.z-a.z)
+  let expected=0, total=0
+  for (let i=2; i<face.length; i++) expected+=area(face[0],face[i-1],face[i])
+  const tolerance=Math.max(1e-16,Math.abs(expected)*1e-7)
+  for (const piece of pieces) {
+    const ring=piece.ring
+    if (ring.length<3) return false
+    const faces=piece.faces=ring.length===3 ? [[0,1,2]] : triangulate(ring)
+    for (const [i,j,k] of faces) {
+      const signed=area(ring[i],ring[j],ring[k])
+      if (!Number.isFinite(signed) || signed < -tolerance) return false
+      total+=signed
+    }
+  }
+  return total>0 && Math.abs(total-expected)<=tolerance
+}
+
 // Sparse index in terrain coordinates. The grid only accelerates queries,
 // it never determines the direction of a mapped bank.
 export function shoreVectors(w, d, cols, rows) {
@@ -7,7 +27,17 @@ export function shoreVectors(w, d, cols, rows) {
   const col = x => Math.floor((x + w / 2) / dx)
   const row = z => Math.floor((z + d / 2) / dz)
   const scanlines = new Map()
+  const tiles = new Set()
+  let tileSize, originX, originZ
+  function tileKey(x,z) {
+    return Math.floor((x-originX)/tileSize) + Math.floor((z-originZ)/tileSize)*65536
+  }
+  function covers(face) {
+    return tileSize && face.every(p => tiles.has(tileKey(p.x,p.z)))
+  }
   function add(ring, extent, ox, oz, size, feature = {}) {
+    if (!tileSize) { tileSize=size; originX=ox; originZ=oz }
+    tiles.add(tileKey(ox+size/2,oz+size/2))
     const points = ring.map(p => ({ x: ox + (size * p.x) / extent, z: oz + (size * p.y) / extent }))
     for (let i = 1; i < points.length; i++) {
       const a = points[i - 1],
@@ -123,7 +153,7 @@ export function shoreVectors(w, d, cols, rows) {
   // Clockwise terrain faces, OSM water on the positive side of a directed
   // MVT ring. Split along each complete bank, including two crossings of
   // the same triangle edge. Reject partial paths at tile seams.
-  function trace(face) {
+  function trace(face, classify = false) {
     const boundary = [],
       incoming = [],
       outgoing = []
@@ -140,6 +170,11 @@ export function shoreVectors(w, d, cols, rows) {
         hit.point = point
         ;(hit.entering ? incoming : outgoing).push(hit)
       }
+    }
+    if (classify && !incoming.length && !outgoing.length) {
+      const x = face.reduce((s,p) => s+p.x, 0)/face.length
+      const z = face.reduce((s,p) => s+p.z, 0)/face.length
+      return [{ ring:face, wet:wet(x,z) }]
     }
     if (!incoming.length || incoming.length !== outgoing.length || incoming.length > 6) return
     const pieces = [{ ring: boundary }]
@@ -185,8 +220,22 @@ export function shoreVectors(w, d, cols, rows) {
     add,
     crossing,
     trace,
+    covers,
+    wet,
+    // Mark grid corners beside mapped banks, including channels entirely
+    // between the samples of the lower resolution water coverage field.
+    bankNodes() {
+      const nodes = new Uint8Array((cols+1)*(rows+1))
+      for (const key of bins.keys()) {
+        const j = Math.floor((key+1)/(cols+3)), i = key-j*(cols+3)
+        for (let z=Math.max(0,j); z<=Math.min(rows,j+1); z++)
+          for (let x=Math.max(0,i); x<=Math.min(cols,i+1); x++) nodes[z*(cols+1)+x] = 1
+      }
+      return nodes
+    },
     align,
     clear: () => {
+      tiles.clear()
       bins.clear()
       scanlines.clear()
       active.clear()

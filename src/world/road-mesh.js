@@ -282,6 +282,11 @@ export function buildRoadMesh({
     cells,
     wet,
     cut,
+    // Non-pavement faces only. Preserve the asphalt, walls and deck groups.
+    appendGround(target) {
+      for (const id of groups[0]) target.push(id)
+      groups[0].length = 0
+    },
     finish(indices, used, g) {
       let out = new Uint32Array(used + groups.reduce((s, a) => s + a.length, 0))
       out.set(indices.subarray(0, used))

@@ -406,6 +406,7 @@ async function bridgeShorelines(
   signal,
   completeTiles,
   features,
+  detail,
 ) {
   const logIncident = incidentReporter()
   if (!net) return
@@ -513,6 +514,7 @@ async function bridgeShorelines(
         const rings = f.loadGeometry()
         features?.addWater(rings, f.extent, (i - cx * n) * step, (j - cy * n) * step, step, 'detail')
         for (let ring of rings) {
+          detail?.add(ring, f.extent, (i - cx * n) * step, (j - cy * n) * step, step, f)
           ring.forEach((p, k) =>
             ctx[k ? 'lineTo' : 'moveTo']((p.x * size) / f.extent, (p.y * size) / f.extent),
           )

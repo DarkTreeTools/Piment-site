@@ -8,7 +8,7 @@ import { roadEnvelope } from './bends.js'
 // adapter used to cut and align the legacy road mesh.
 export async function prepareProfiles({
   frame, grid, zGrid, mask, waterTypes, timing, shoreJob, signal, mappedTiles, shoreCanvas,
-  network, template, urban, completeTiles, lookupBridges, vectors, pits, factor, valid, features,
+  network, template, urban, completeTiles, lookupBridges, vectors, pits, factor, valid, features, detail,
 }) {
   const { x0, y0, unit, cx, cy, mapScale } = frame
   const { nx, nz, cols, rows, mapWidth, mapDepth, metre } = grid
@@ -126,6 +126,7 @@ export async function prepareProfiles({
     signal,
     completeTiles,
     features,
+    detail,
   )
   signal.throwIfAborted()
 

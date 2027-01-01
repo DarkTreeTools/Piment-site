@@ -1,6 +1,7 @@
 // Projette le GPX, charge les tuiles et construit la scène de terrain.
 import { prepareShoreGrid } from './shore-grid.js'
-import { shoreVectors } from './shore-vectors.js'
+import { shoreVectors, completeCut } from './shore-vectors.js'
+import { conformBanks } from './conform-banks.js'
 import { fitWater, prepareRoadTiles } from './banks.js'
 import { incidentReporter } from '../diagnostics.js'
 import { circumferenceM, unitsPerMetre } from '../geo.js'
@@ -534,9 +535,10 @@ async function buildLand(
     const { cols, rows } = grid
     const N = cols * rows
     const { zGrid, mask } = createDetailGrid(grid, elevation, estimated, coverMap)
+    const detail = zoom < 14 && template ? shoreVectors(mapWidth, mapDepth, cols-1, rows-1) : null
     const fields = await prepareProfiles({
       frame, grid, zGrid, mask, waterTypes, timing, shoreJob, signal, mappedTiles, shoreCanvas,
-      network, template, urban, completeTiles, lookupBridges, vectors, pits, factor, valid, features,
+      network, template, urban, completeTiles, lookupBridges, vectors, pits, factor, valid, features, detail,
     })
     const { waterId, level, coast, coverage, contour, gap, baseGrade, originalLevel, paving } = fields
     // Two-pass distance to land in metres. Map edges are not shores.
@@ -615,6 +617,30 @@ async function buildLand(
     const shoals = paintShoals(cols, rows, stepX, stepZ, offshore, steepness, substrate,
       waterId, waterTypes, ink?.image.data, new Uint8Array(shoreSource.buffer, 0, N), bedTint)
     const shoreIndices = []
+    const detailNodes = detail?.bankNodes()
+    const bankIds = detail ? waterId.slice() : waterId
+    if (detail) for (let k=0; k<N; k++) {
+      if (!detailNodes[k]) continue
+      if (waterId[k] < 0) {
+        const x=k%cols, z=Math.floor(k/cols)
+        let best=17
+        for (let j=Math.max(0,z-4); j<=Math.min(rows-1,z+4); j++)
+          for (let i=Math.max(0,x-4); i<=Math.min(cols-1,x+4); i++) {
+            const d=(x-i)**2+(z-j)**2, id=waterId[j*cols+i]
+            if (id>=0 && d<best) { best=d; bankIds[k]=id }
+          }
+      }
+      if (bankIds[k]>=0) coast[k]=1
+    }
+    // Include one ring of neighbours so that the other side of a cut edge
+    // participates in the same triangulation, even when it is entirely dry.
+    const neighbours = detail ? new Uint8Array(N) : null
+    if (detail) for (let k=0;k<N;k++) if (coast[k]) {
+      const x=k%cols, z=Math.floor(k/cols)
+      for (let j=Math.max(0,z-1);j<=Math.min(rows-1,z+1);j++)
+        for (let i=Math.max(0,x-1);i<=Math.min(cols-1,x+1);i++) neighbours[j*cols+i]=1
+    }
+    let nearDetail = false
     function bankVertex(p) {
       let u = Math.max(0, Math.min(cols - 1, (p.x / mapWidth + 0.5) * (cols - 1))),
         v = Math.max(0, Math.min(rows - 1, (p.z / mapDepth + 0.5) * (rows - 1)))
@@ -628,11 +654,12 @@ async function buildLand(
       }
       let h = at(level) - 0.4 * metre * factor,
         cov = at(contour)
-      let id = waterId[k + (u > 0.5 ? 1 : 0) + (v > 0.5 ? cols : 0)]
+      const ids = nearDetail ? bankIds : waterId
+      let id = ids[k + (u > 0.5 ? 1 : 0) + (v > 0.5 ? cols : 0)]
       if (id < 0)
         for (let n of [k, k + 1, k + cols, k + cols + 1])
-          if (waterId[n] >= 0) {
-            id = waterId[n]
+          if (ids[n] >= 0) {
+            id = ids[n]
             break
           }
       let limit = 1.03 - Math.abs(at(baseGrade) - at(originalLevel)) / gap
@@ -656,36 +683,56 @@ async function buildLand(
         tint: at(bedTint),
       }
     }
+    function triangulateBank(ring) {
+      const points = ring.map(p => new T.Vector2(p.x, p.z))
+      return T.ShapeUtils.triangulateShape(points, []).map(([i,j,k]) => [i,k,j])
+    }
     function bankFace(poly, color) {
       if (poly.length < 3) return
-      let all = poly.map(bankVertex)
-      // The road mesh is clipped separately to keep shoulders dry. Away from it,
-      // let actual polygon edges cut the face even when both banks fit inside it.
-      if (poly[0].r == null && all.some(p => p.id >= 0)) {
-        const pieces = vectors.trace(all)
-        if (pieces) {
+      const all = poly.map(bankVertex)
+      const roadEdge = poly[0].r == null ? -1 : network.halfWidth * 137 / 119
+      // The road clipper sends only remaining ground here. Never interpret
+      // an unavailable detail tile as dry terrain.
+      const precise = nearDetail && detail.covers(all)
+      // A precise cut can touch the shoulder. Its endpoints must use the
+      // actual graded foot (including retaining walls), not the raw DEM.
+      if (precise && roadEdge > 0) {
+        for (let i=0; i<poly.length; i++) if (poly[i].r === roadEdge) all[i].h = poly[i].y
+      }
+      if ((precise || poly[0].r == null) && all.some(p => p.id >= 0)) {
+        const pieces = precise ? detail.trace(all,true) : vectors.trace(all)
+        if (pieces && completeCut(all, pieces, triangulateBank)) {
           const id = all.find(p => p.id >= 0).id
-          for (const { ring, wet } of pieces) {
+          for (const { ring, wet, faces } of pieces) {
             const list = ring.map(p => {
-              if (p.dist != null) return wet ? p : { ...p, dist: Math.min(-0.02, p.dist) }
+              if (p.dist != null) return wet ? p : { ...p, dist: Math.min(precise ? -0.19 : -0.02, p.dist) }
               const point = bankVertex(p)
+              if (precise && roadEdge > 0) {
+                for (let i=0; i<poly.length; i++) {
+                  const a=poly[i], b=poly[(i+1)%poly.length]
+                  if (a.r!==roadEdge || b.r!==roadEdge) continue
+                  const dx=b.x-a.x, dz=b.z-a.z, length2=dx*dx+dz*dz
+                  if (!length2) continue
+                  const t=((p.x-a.x)*dx+(p.z-a.z)*dz)/length2
+                  if (t>=0 && t<=1 && Math.hypot(p.x-a.x-t*dx,p.z-a.z-t*dz)<1e-10)
+                    point.h=a.y+t*(b.y-a.y)
+                }
+              }
               point.dist = 0
               point.y = point.h
               if (point.id < 0) point.id = id
               return point
             })
             const emit = wet ? emitWater : emitLand
-            if (list.length === 3) emit(list)
-            else {
-              const faces = T.ShapeUtils.triangulateShape(
-                list.map(p => new T.Vector2(p.x, p.z)),
-                [],
-              )
-              for (const [i, j, k] of faces) emit([list[i], list[k], list[j]])
-            }
+            for (const [i, j, k] of faces) emit([list[i], list[j], list[k]])
           }
           return
         }
+      }
+      // Across tile seams the two crossings may belong to different rings.
+      // Use the same detailed membership and edge intersection on both faces.
+      if (precise && all.some(p => p.id >= 0)) {
+        for (const p of all) p.dist = detail.wet(p.x,p.z) ? 0.19 : -0.19
       }
       function split(points, threshold) {
         let a = points.at(-1),
@@ -693,8 +740,8 @@ async function buildLand(
           wet = []
         for (let b of points) {
           if (a.dist < threshold !== b.dist < threshold) {
-            const hit = threshold === 0 ? vectors.crossing(a, b) : null
-            const usable = hit && a.limit + hit.t * (b.limit - a.limit) > 0
+            const hit = threshold === 0 ? (precise ? detail : vectors).crossing(a, b) : null
+            const usable = hit && (precise || a.limit + hit.t * (b.limit - a.limit) > 0)
             const t = usable ? hit.t : (threshold - a.dist) / (b.dist - a.dist)
             const mix = k => a[k] + t * (b[k] - a[k])
             let q = {
@@ -724,14 +771,18 @@ async function buildLand(
       function emitWater(wet) {
         if (wet.length >= 3) {
           let id = wet.find(p => p.id >= 0)?.id
-          if (id != null)
-            for (let i = 2; i < wet.length; i++)
-              for (let p of [wet[0], wet[i - 1], wet[i]]) {
-                lake.push(p.x, p.h, p.z)
-                // Reuse the existing colour buffer to interpolate the bank field.
-                tones.push(p.seaM / 1000, p.tint / 255, p.shelf / 255)
-                flow.push(waterTypes[id], p.green * 0.01, p.substrate * 0.01)
-              }
+          // Never drop a polygon when the water classification is missing.
+          if (id == null) {
+            groundFan(wet, color || 0x91ac64)
+            return
+          }
+          for (let i = 2; i < wet.length; i++)
+            for (let p of [wet[0], wet[i - 1], wet[i]]) {
+              lake.push(p.x, p.h, p.z)
+              // Reuse the existing colour buffer to interpolate the bank field.
+              tones.push(p.seaM / 1000, p.tint / 255, p.shelf / 255)
+              flow.push(waterTypes[id], p.green * 0.01, p.substrate * 0.01)
+            }
         }
       }
       function emitLand(dry) {
@@ -863,6 +914,8 @@ async function buildLand(
             )
               continue
             let shore = !landColors[cell] || coast[k] || coast[k + 1] || coast[k + cols] || coast[k + cols + 1]
+            nearDetail = detailNodes && (detailNodes[k] || detailNodes[k+1] || detailNodes[k+cols] || detailNodes[k+cols+1])
+            const adjacent = neighbours && (neighbours[k] || neighbours[k+1] || neighbours[k+cols] || neighbours[k+cols+1])
             if (paving?.cells.has(k)) {
               paving.cut(k, color || 0x91ac64, extra, false, shore ? bankFace : null)
               continue
@@ -880,6 +933,10 @@ async function buildLand(
               b = vert(k + 1, color),
               c = vert(k + cols, color),
               e = vert(k + cols + 1, color)
+            if (adjacent) {
+              shoreIndices.push(a,c,b,b,c,e)
+              continue
+            }
             indices[used++] = a
             indices[used++] = c
             indices[used++] = b
@@ -890,6 +947,14 @@ async function buildLand(
       }
     const dryCount = used
     vectors.clear()
+    detail?.clear()
+    if (detail && lake.length) paving?.appendGround(shoreIndices)
+    if (detail) conformBanks(shoreIndices, xyz, lake, tones, flow, (p,a,b,t) => {
+      const id=extra(p.x,p.y,p.z,0)
+      for (const [array,size] of [[rgb,3],[finish,2]]) for (let j=0;j<size;j++)
+        array[size*id+j]=Math.round(array[size*a+j]*(1-t)+array[size*b+j]*t)
+      return id
+    })
     let g = new T.BufferGeometry()
     if (shoreIndices.length) {
       let merged = new Uint32Array(used + shoreIndices.length)
