@@ -16,12 +16,13 @@ export function createInstanceSelection(scene) {
   const batches = []
   const local = new T.Matrix4(), view = new T.Matrix4(), matrix = new T.Matrix4()
   const frustum = new T.Frustum(), sphere = new T.Sphere()
+  const box = new T.Box3(), corner = new T.Vector3()
   let mainCamera
   scene.traverse(mesh => {
     if (!mesh.isInstancedMesh || !mesh.userData.plant || mesh.count < 8) return
     const count = mesh.count
     const batch = { mesh, count, visible:count, bounds:new Float64Array(4 * count),
-      previous:new T.Matrix4(), version:-1 }
+      box:new T.Box3(), previous:new T.Matrix4(), version:-1 }
     batches.push(batch)
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
     mesh.instanceColor.setUsage(T.DynamicDrawUsage)
@@ -30,6 +31,22 @@ export function createInstanceSelection(scene) {
     }
     mesh.onAfterRender = () => { mesh.count = count }
   })
+
+  // In wide views the entire batch often lies within all six planes.
+  function contains({ min, max }) {
+    for (const plane of frustum.planes) {
+      const n = plane.normal
+      corner.set(n.x < 0 ? max.x : min.x, n.y < 0 ? max.y : min.y, n.z < 0 ? max.z : min.z)
+      if (plane.distanceToPoint(corner) < 0) return false
+    }
+    return true
+  }
+
+  function inside(bounds, i) {
+    sphere.center.fromArray(bounds, 4 * i)
+    sphere.radius = bounds[4 * i + 3]
+    return frustum.intersectsSphere(sphere)
+  }
 
   function update(batch) {
     const { mesh, count, bounds, previous } = batch
@@ -40,28 +57,35 @@ export function createInstanceSelection(scene) {
     if (geometry.attributes.position.version !== batch.version) {
       batch.version = geometry.attributes.position.version
       geometry.computeBoundingSphere()
+      batch.box.makeEmpty()
       for (let i = 0; i < count; i++) {
         mesh.getMatrixAt(i, local)
         sphere.copy(geometry.boundingSphere).applyMatrix4(local)
+        batch.box.union(sphere.getBoundingBox(box))
         sphere.center.toArray(bounds, 4 * i)
         bounds[4 * i + 3] = sphere.radius
       }
     } else if (previous.equals(matrix)) return
     previous.copy(matrix)
     frustum.setFromProjectionMatrix(matrix)
-    let visible = 0, first = count, end = 0
-    for (let i = 0; i < count; i++) {
-      sphere.center.fromArray(bounds, 4 * i)
-      sphere.radius = bounds[4 * i + 3]
-      if (!frustum.intersectsSphere(sphere)) continue
-      if (i !== visible) {
-        swap(bounds, visible, i, 4)
-        swap(mesh.instanceMatrix.array, visible, i, 16)
-        swap(mesh.instanceColor.array, visible, i, 3)
-        first = Math.min(first, visible)
-        end = i + 1
+    if (contains(batch.box)) {
+      batch.visible = count
+      return
+    }
+    // Fill holes from the tail. Losing the first tree in a nearly full
+    // view should move at most one other tree, not shift the entire grove.
+    let visible = count, first = count, end = 0
+    for (let i = 0; i < visible; i++) {
+      if (inside(bounds, i)) continue
+      do { visible-- } while (visible > i && !inside(bounds, visible))
+      if (visible === i) break
+      swap(bounds, i, visible, 4)
+      swap(mesh.instanceMatrix.array, i, visible, 16)
+      swap(mesh.instanceColor.array, i, visible, 3)
+      if (first === count) {
+        first = i
+        end = visible + 1
       }
-      visible++
     }
     batch.visible = visible
     markRange(mesh.instanceMatrix, 16 * first, 16 * end)

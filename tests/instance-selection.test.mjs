@@ -60,3 +60,20 @@ test('main view and normal pass keep the same instances while shadow cameras kee
     }
   }
 })
+
+test('one tree leaving a full batch swaps at most one pair', () => {
+  const { mesh, select } = grove(128)
+  const m = new T.Matrix4()
+  mesh.setMatrixAt(0, m.makeTranslation(-50, 0, 0))
+  const colors = mesh.instanceColor.array.slice()
+  const camera = new T.OrthographicCamera(-20, 20, 20, -20, .1, 50)
+  camera.position.set(0, 0, 20)
+  camera.updateMatrixWorld()
+  select(camera)
+  mesh.onBeforeRender(null, null, camera)
+  assert.equal(mesh.count, 127)
+  mesh.onAfterRender()
+  assert.equal(mesh.count, 128)
+  const changed = colors.reduce((n, v, i) => n + (v !== mesh.instanceColor.array[i]), 0)
+  assert.equal(changed, 2)
+})
