@@ -506,6 +506,9 @@ function drawView() {
   refreshClouds()
   if (updateSectors(state.detailSpec?.land, state.C, state.R.shadowMap.needsUpdate, state.R.domElement.height)) {
     invalidateHorizons()
+    // The renderer and each cascade cache depth independently. A new LOD
+    // changes the shadow casters even when the light cameras have not moved.
+    for (const light of mapLights) light.shadow.needsUpdate = true
     state.R.shadowMap.needsUpdate = true
     if (state.detailSpec.land.lod?.moving) queueDraw()
   }

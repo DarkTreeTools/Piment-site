@@ -166,7 +166,24 @@ export async function cloudRegression() {
     if (land.morph) {
       check(land.lod.moving > 0, 'Camera change did not exercise morphing')
       now += 45
-      capture('transition')
+      // At fixed camera and sun, a moving terrain still invalidates all
+      // cached depth maps. Three skips lights with a clean shadow flag.
+      const { mapLights } = await import('../src/engine/context.js')
+      const refreshed = new Set()
+      const restore = mapLights.map(({shadow}) => {
+        const update = shadow.updateMatrices
+        shadow.updateMatrices = function (...args) {
+          refreshed.add(this)
+          return update.apply(this,args)
+        }
+        return () => { shadow.updateMatrices = update }
+      })
+      try {
+        capture('transition')
+        check(refreshed.size === 3, 'Stale shadow cascade during terrain morph')
+      } finally {
+        for (const reset of restore) reset()
+      }
       check(land.lod.moving > 0, 'Transition ended before its midpoint')
     }
     $('cloudToggle').click()
