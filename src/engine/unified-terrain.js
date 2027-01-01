@@ -1,3 +1,4 @@
+import { createGpuMorph } from './gpu-morph.js'
 import { markRange } from './terrain-ranges.js'
 import { T } from './math.js'
 import { unifiedTree, WATER, ROAD, BANK, RIVER } from '../world/unified-tree.js'
@@ -78,6 +79,8 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
     for (const child of node.children) prepare(child, region, block)
   }
   prepare(root)
+  const gpu = createGpuMorph(hd.parent, hd, root)
+  if (gpu) Object.assign(morph,gpu)
   for (const region of regions) region.block.bounds.union(region.bounds)
   for (let i=0; i<normal.count; i++) {
     point.fromBufferAttribute(normal,i).normalize()

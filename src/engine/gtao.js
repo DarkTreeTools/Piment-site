@@ -140,6 +140,7 @@ export function updateHorizons(renderer, scene, camera, land) {
   try {
     for (const obj of hidden) obj.visible = false
     renderer.shadowMap.enabled = false
+    land.morph?.normalPass?.(true)
     scene.overrideMaterial = normalMaterial
     renderer.setRenderTarget(surface)
     renderer.render(scene, camera)
@@ -149,6 +150,7 @@ export function updateHorizons(renderer, scene, camera, land) {
     previousLand = land.scene.uuid
     previousScale = land.scene.scale.y
   } finally {
+    land.morph?.normalPass?.(false)
     scene.overrideMaterial = override
     for (const obj of hidden) obj.visible = true
     renderer.shadowMap.enabled = shadows
