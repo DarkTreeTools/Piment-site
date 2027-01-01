@@ -632,12 +632,17 @@ function miniBatch(parent, items, scale, near = false) {
     if (!groups.has(item.name)) groups.set(item.name, [])
     groups.get(item.name).push(item)
   }
+  // setMatrixAt and setColorAt copy their inputs into the instance buffers.
+  const transform = new T.Matrix4(), factors = new V(), tint = new T.Color()
   for (let [name, rows] of groups) {
+    const plant = isPlant(name)
+    const varied = name.includes('~')
+    const aligned = ['maison', 'chalet', 'immeuble', 'grange'].includes(name)
     let m = new T.InstancedMesh(
       miniModel(name),
       new T.MeshStandardMaterial({
         vertexColors: true,
-        roughness: isPlant(name) ? 0.79 : 0.74,
+        roughness: plant ? 0.79 : 0.74,
         flatShading: true,
         side: ['herbes', 'roseaux', 'quenouille', 'oyat', 'linaigrette'].includes(name)
           ? T.DoubleSide
@@ -646,11 +651,10 @@ function miniBatch(parent, items, scale, near = false) {
       rows.length,
     )
     m.name = 'Biome · ' + name
-    m.userData.plant = isPlant(name)
+    m.userData.plant = plant
     if (!near) varyFinish(m, m.material)
     rows.forEach(({ x, y, z, size = 1, yaw: fixed }, i) => {
-      let plant = isPlant(name)
-      let k =
+      const k =
         (plant ? PIMENT_PROPS.vegetationScale : 1) *
         PIMENT_PROPS.scale *
         size *
@@ -659,17 +663,17 @@ function miniBatch(parent, items, scale, near = false) {
       let yaw =
         fixed != null
           ? fixed
-          : ['maison', 'chalet', 'immeuble', 'grange'].includes(name)
+          : aligned
             ? (Math.floor(propNoise(x, z, 4) * 4) * Math.PI) / 2
             : propNoise(x, z, 4) * tau
       m.setMatrixAt(
         i,
-        new T.Matrix4()
+        transform
           .makeRotationY(yaw)
-          .scale(new V(k, name.includes('~') ? k * (0.91 + 0.19 * propNoise(x, z, 27)) : k, k))
+          .scale(factors.set(k, varied ? k * (0.91 + 0.19 * propNoise(x, z, 27)) : k, k))
           .setPosition(x, y, z),
       )
-      m.setColorAt(i, new T.Color().setScalar(0.83 + 0.32 * propNoise(x, z, 3)))
+      m.setColorAt(i, tint.setScalar(0.83 + 0.32 * propNoise(x, z, 3)))
     })
     m.castShadow = m.receiveShadow = near
     parent.add(m)

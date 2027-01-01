@@ -1,3 +1,4 @@
+import { createInstanceSelection } from '../engine/instance-selection.js'
 // Projette le GPX, charge les tuiles et construit la scène de terrain.
 import { prepareShoreGrid } from './shore-grid.js'
 import { shoreVectors, completeCut } from './shore-vectors.js'
@@ -1336,6 +1337,7 @@ async function buildLand(
   }
   const lod = !!morph || mode === 'lod'
   const sectors = installSectors(scene, water ? [hd, water] : [hd], lod ? grid : null, morph, featureMask)
+  const selectInstances = featureMask?.select ? createInstanceSelection(scene) : null
   sectorsDone()
 
   const { treeAt, waterAt, classAt } = source
@@ -1348,6 +1350,7 @@ async function buildLand(
     minWidth,
     hd,
     ground: hd,
+    selectInstances,
     sectors,
     morph,
     featureMask,
