@@ -1,5 +1,6 @@
 import { createGpuMorph } from './gpu-morph.js'
 import { createNearTerrain } from './near-terrain.js'
+import { overviewMesh } from './overview.js'
 import { markRange } from './terrain-ranges.js'
 import { T } from './math.js'
 import { unifiedTree, WATER, ROAD, BANK, RIVER } from '../world/unified-tree.js'
@@ -8,7 +9,7 @@ import { selectTerrain } from './terrain-lod.js'
 
 // Spatial batches only bound draw calls and culling. Selection is global.
 // A material receives one list of indices per batch, never a second tree.
-export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) {
+export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, source) {
   const tree = unifiedTree(hd.geometry, water?.geometry, grid, hd.userData.dryCount)
   const { root, original, batches } = tree
   if (!root) throw Error('Terrain vide')
@@ -160,6 +161,26 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
   const forest = [root]
   const close = createNearTerrain(hd)
   parts.push(close.mesh)
+  const distant = new Map()
+  let level = 0
+  if (source && mask && water && root.n >= 64) {
+    for (const side of [32,64]) {
+      const pair = [mask.bank,mask.river].map((mat,i) => {
+        const part = new T.Mesh(new T.BufferGeometry(),mat)
+        part.geometry.setDrawRange(0,0)
+        part.name = i ? 'Eau · secteur' : 'Terrain · secteur'
+        part.unified = true
+        part.overview = side
+        part.userData.water = !!i
+        part.terrainNormals = !i
+        part.renderOrder = (i ? water : hd).renderOrder
+        part.debugLevels = draw => draw(side,0,part.geometry.index.count)
+        parts.push(part)
+        return part
+      })
+      distant.set(side,{pair})
+    }
+  }
   let ready = false, submitted = 0, mainCamera
   // Track LOD in traversal order. Reordering the same triangles for the
   // camera must not invalidate the shadow maps or horizon caches.
@@ -211,6 +232,32 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
       return -view[14] - view[2]*(view[2] < 0 ? max.x : min.x)
         - view[6]*(view[6] < 0 ? max.y : min.y)
         - view[10]*(view[10] < 0 ? max.z : min.z)
+    }
+    const previousLevel = level
+    if (distant.size) {
+      let depth=Infinity
+      for (const {bounds} of blocks) {
+        if (bounds.isEmpty()) continue
+        const {min,max}=bounds
+        depth=Math.min(depth,-view[14]-view[2]*(view[2]>0?max.x:min.x)
+          -view[6]*(view[6]>0?max.y:min.y)-view[10]*(view[10]>0?max.z:min.z))
+      }
+      const spacing=scale/Math.max(near,depth)
+      level=spacing < (level===64 ? .51 : .45) ? 64 : spacing < (level ? .82 : .74) ? 32 : 0
+      if (level) {
+        const batch=distant.get(level)
+        if (!batch.geometry) {
+          Object.assign(batch,overviewMesh(source,level))
+          for (const part of batch.pair) part.geometry=batch.geometry
+        }
+        lod.nodes=batch.tiles.length
+        lod.nearExtra=0
+        lod.saved=stats.saved=original-2*batch.geometry.index.count/3
+        stats.banks=tree.wetCells
+        stats.roads=tree.roadCells
+        lod.maxError=0
+        return level!==previousLevel
+      }
     }
     for (const block of blocks) {
       block.stable = block.detailed && farthest(block.bounds) < scale / 3
@@ -294,10 +341,14 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
     }
     lod.nearExtra = close.finish() / 3
     lod.saved = original - submitted / 3 - lod.nearExtra
-    return changed
+    return changed || previousLevel!==level
   }
   // Read the live cut, including blocks reused without another selection.
   function debugTiles(draw) {
+    if (level) {
+      for (const [x,z] of distant.get(level).tiles) draw(x,z,level,level)
+      return
+    }
     function visit(node) {
       if (node.block?.outside || node.region?.visible === false) return
       const mixed = node.mixed
@@ -310,5 +361,5 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
     }
     visit(root)
   }
-  return { parts, stats, select, debugTiles }
+  return { parts, stats, select, debugTiles, get overview() { return level } }
 }

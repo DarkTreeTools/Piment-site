@@ -72,25 +72,29 @@ async function inspect(browser,root,label) {
       if (panel?.getElementById('open').hidden) panel.getElementById('close').click()
       const original = renderer.renderBufferDirect
       const submitted = {road:0,water:0,models:0}
+      let triangles = 0
       renderer.renderBufferDirect = function(camera,scene,geometry,material,object,group) {
         const before = this.info.render.triangles
         original.apply(this,arguments)
         if (camera !== s.C || scene !== s.S || scene.overrideMaterial) return
         const n = this.info.render.triangles - before
+        triangles += n
         if (object.userData.water) submitted.water += n
         if (object.userData.road || (object.name === 'Terrain · secteur' && group?.materialIndex > 0))
           submitted.road += n
         if (object.isInstancedMesh && object.name.startsWith('Biome · ')) submitted.models += n
       }
       for (const [name,zoom,x,z] of [['overview',.9],['middle',2],['start',16,400,-200],
-        ['bank',80,310,-450],['pan',37,950,-450],['away',1.2],['return',80,310,-450]]) {
+        ['bank',80,310,-450],['pan',37,950,-450],['away',1.2],['far',.5],['return',80,310,-450]]) {
         s.zoom = zoom
+        if (name==='far') s.target.set(0,1,0)
         if (x) s.target.set(start.x+unit*x,start.y,start.z+unit*z)
         for (let i=0; i<10; i++) { draw(); await new Promise(requestAnimationFrame) }
+        triangles = 0
         draw()
         shots[name] = renderer.domElement.toDataURL()
         const near = land.sectors?.find(m => m.terrainNear)
-        views.push({ name, extra:land.lod?.nearExtra, visible:near?.visible, camera:s.C.position.toArray() })
+        views.push({ name, triangles, level:land.featureMask?.overview, extra:land.lod?.nearExtra, visible:near?.visible, camera:s.C.position.toArray() })
         if (gl.getError() || gl.isContextLost()) throw Error('WebGL error in '+name)
       }
       renderer.renderBufferDirect = original
@@ -132,6 +136,7 @@ async function run() {
       if (['bank','return'].includes(v.name)) assert.ok(v.extra>0 && v.visible)
     }
     assert.equal(b.views.at(-1).extra,b.views[3].extra,'Unstable subdivision on return')
+    console.log('Far triangles',a.views.at(-2).triangles,b.views.at(-2).triangles)
     console.log('Reference import OK',f.roads,'roads',f.bridges,'bridges',f.rivers,'river cells')
   } finally { await browser.close() }
 }

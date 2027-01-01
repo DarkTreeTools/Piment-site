@@ -117,6 +117,7 @@ p{font-size:11px;margin:6px 0 0;color:#b4c9ca}
 <div id="levels" hidden>
 <p id="lodHint"></p>
 <div class="grid" id="palette">
+<span style="color:#80afff">◼ 32 × 32 <output id="tile32"></output></span><span style="color:#ff754f">◼ 64 × 64 <output id="tile64"></output></span>
 <span style="color:#ffe342">◼ Proche · ½ <output id="tile-2"></output></span><span id="nearStep"></span>
 <span>□ Détail <b id="tile0"></b></span><span style="color:#65faff">◼ Eau détaillée</span>
 <span style="color:#39ed78">◼ 4 × 4 <output id="tile4"></output></span><span style="color:#ff9b23">◼ 8 × 8 <output id="tile8"></output></span>
@@ -133,7 +134,7 @@ p{font-size:11px;margin:6px 0 0;color:#b4c9ca}
       $(id).insertAdjacentHTML('beforeend',`<div class="line">${label}<output id="${key}">—</output></div>`)
   }
   list('times',{interval:'Image · moy. / p95',cpu:'CPU · soumission',gpu:'GPU · rendu'})
-  list('mainStats',{terrain:'Terrain',roads:'Chaussée + ponts',waterTris:'Eau',plantsTris:'Végétation',tiles:'Secteurs sol / eau',lod:'Quadtree · nœuds',saved:'Triangles évités',error:'Erreur estimée'})
+  list('mainStats',{mainTris:'Total vue principale',terrain:'Terrain',roads:'Chaussée + ponts',waterTris:'Eau',plantsTris:'Végétation',tiles:'Secteurs sol / eau',lod:'Quadtree · nœuds',saved:'Triangles évités',error:'Erreur estimée'})
   list('all',{sdf:'SDF · cellules route / rive',sdfSaved:'Triangles évités SDF',triangles:'Triangles',calls:'Appels de dessin',shadowsCalls:'Dont appels ombres'})
   list('memory',{grid:'Pas X × Z',build:'Maillage détaillé',total:'Paysage avec attentes',geo:'Géométrie ≈',tex:'Textures ≈',units:'Samplers sol / limite frag.'})
   document.body.append(host)
@@ -244,7 +245,7 @@ export function createProfiler(queueDraw) {
       if(unified)put('nearStep','≈ '+(Math.max(row.stepX,row.stepZ)/2).toFixed(1).replace('.',',')+' m')
       put('lodHint',!currentLand?'Importer un parcours.':!unified?'Quadtree unifié inactif · ouvrir avec ?terrain=unified avant l’import.':
         row.nearExtra?'Proche · '+number.format(row.nearExtra)+' triangles ajoutés':
-        row.lod4+row.lod8+row.lod16+row.transition===0?'Détail intégral · zoomer pour le niveau proche.':'Tuiles par niveau · côté en cellules')
+        row.lod4+row.lod8+row.lod16+row.lod32+row.lod64+row.transition===0?'Détail intégral · zoomer pour le niveau proche.':'Tuiles par niveau · côté en cellules')
     }
     const dt=history.map(h=>h.interval).filter(Number.isFinite)
     const mean=values=>values.reduce((a,b)=>a+b,0)/values.length
@@ -262,14 +263,14 @@ export function createProfiler(queueDraw) {
     })
     graph.fillStyle='#ffffff60'
     graph.fillRect(0,47,480,1)
-    for(const name of ['terrain','roads','waterTris','plantsTris','triangles','calls','shadowsCalls'])
+    for(const name of ['mainTris','terrain','roads','waterTris','plantsTris','triangles','calls','shadowsCalls'])
       put(name,number.format(row[name]))
     put('tiles',row.landTiles+' / '+row.wetTiles)
     put('sdf',currentLand?.featureMask ? row.sdfRoads+' / '+row.sdfBanks : '—')
     put('sdfSaved',currentLand?.featureMask ? number.format(row.sdfSaved) : '—')
     put('lod',currentLand?.lod ? number.format(row.nodes) + (row.moving ? ' · ' + row.moving + ' en transition' : '') : 'Désactivé')
     put('saved',currentLand?.lod ? number.format(Math.max(0,row.saved)) : '—')
-    put('error',currentLand?.lod ? row.maxError.toFixed(2)+' px' : '—')
+    put('error',currentLand?.lod && !currentLand.featureMask?.overview ? row.maxError.toFixed(2)+' px' : '—')
     put('resolution',row.width+' × '+row.height+' · scène')
     put('grid',currentLand?currentLand.gridStep.map(x=>x.toFixed(2)).join(' × ')+' m':'—')
     put('build',ms(row.meshMs))
@@ -295,7 +296,7 @@ export function createProfiler(queueDraw) {
     return mat
   }
   const groundLines=lines(0x152b32), waterLines=lines(0x65faff)
-  const levels={4:lines(0x39ed78),8:lines(0xff9b23),16:lines(0xb187ff)}
+  const levels={4:lines(0x39ed78),8:lines(0xff9b23),16:lines(0xb187ff),32:lines(0x80afff),64:lines(0xff754f)}
   const transition=lines(0xff5097), closeLines=lines(0xffe342)
   function count(camera,scene,geometry,material,object,group){
     const info=r.info.render, before=info.triangles, calls=info.calls
@@ -304,6 +305,7 @@ export function createProfiler(queueDraw) {
     if(camera!==state.C||scene!==state.S||scene.overrideMaterial)return
     const n=info.triangles-before
     if(!n)return
+    row.mainTris+=n
     if(row.wire && (object.name==='Terrain · secteur'||object.userData.water)){
       // Both distant SDF passes use the same fan. Outline it just once.
       if(!material.defines?.FEATURE_BED){
@@ -344,12 +346,12 @@ export function createProfiler(queueDraw) {
     const dt=stamp-lastTime
     const hadAO=aoEnabled.value, hadShadows=r.shadowMap.enabled, auto=r.info.autoReset
     row={time:Math.round(now),mode:continuous?'Continu':mode,interval:dt>0?dt:null,cpu:null,gpu:null,
-      width:r.domElement.width,height:r.domElement.height,terrain:0,roads:0,waterTris:0,plantsTris:0,
+      width:r.domElement.width,height:r.domElement.height,mainTris:0,terrain:0,roads:0,waterTris:0,plantsTris:0,
       landTiles:0,wetTiles:0,calls:0,triangles:0,shadowsCalls:0,meshMs:land?.buildMs,landMs:land?.landscapeMs,
       stepX:land?.gridStep[0],stepZ:land?.gridStep[1],disabled:disabled(),ao:hadAO&&allow('ao'),
       zoom:state.zoom,angle:state.angle,pitch:state.pitch,relief:land?.scene.scale.y,
       targetX:state.target.x,targetY:state.target.y,targetZ:state.target.z,wire:$('wire').checked,
-      lod4:0,lod8:0,lod16:0,transition:0}
+      lod4:0,lod8:0,lod16:0,lod32:0,lod64:0,transition:0}
     terrainTiles.clear()
     waterTiles.clear()
     const timed=timer.begin(row)
@@ -408,8 +410,8 @@ export function createProfiler(queueDraw) {
     if(main.hidden || !$('wire').checked || !land?.featureMask?.debugTiles)return
     const {grid,zGrid}=land.source
     const {cols,rows,mapWidth,mapDepth}=grid
-    const paths={}, totals={0:0,4:0,8:0,16:0,'-1':0,'-2':0}, pos=new T.Vector3()
-    const palette={0:'#e1edf2',4:'#39ed78',8:'#ff9b23',16:'#b187ff','-1':'#ff5097','-2':'#ffe342'}
+    const paths={}, totals={0:0,4:0,8:0,16:0,32:0,64:0,'-1':0,'-2':0}, pos=new T.Vector3()
+    const palette={0:'#e1edf2',4:'#39ed78',8:'#ff9b23',16:'#b187ff',32:'#80afff',64:'#ff754f','-1':'#ff5097','-2':'#ffe342'}
     function point(x,z){
       return project(pos.set((x/(cols-1)-.5)*mapWidth,zGrid[z*cols+x],(z/(rows-1)-.5)*mapDepth))
     }

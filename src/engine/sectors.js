@@ -111,7 +111,6 @@ const frustum = new T.Frustum(),
 export function updateSectors(land, camera, refreshShadows, height) {
   if (!land?.sectors) return
   land.scene.updateWorldMatrix(true, false)
-  land.selectInstances?.(camera)
   matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
   // Tester les boîtes en coordonnées locales, même avec un relief amplifié.
   frustum.setFromProjectionMatrix(matrix.multiply(land.scene.matrixWorld))
@@ -143,7 +142,13 @@ export function updateSectors(land, camera, refreshShadows, height) {
     }
     refreshShadows ||= changed
   }
+  const overview=land.featureMask?.overview || 0
+  land.selectInstances?.(camera,overview)
   for (const part of land.sectors) {
+    if ((part.overview || 0) !== overview) {
+      part.visible = false
+      continue
+    }
     if (part.unified && part.geometry.drawRange.count === 0) {
       part.visible = false
       continue

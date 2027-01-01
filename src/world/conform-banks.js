@@ -1,6 +1,38 @@
 // Shore faces have separate vertices for colour, finish and hydrology.
 // Match their horizontal positions, then conform the triangulations without
 // sharing attributes between two materials or moving a road vertex.
+// Cut polygons duplicate their edge vertices for soil tint and finish.
+// Share lighting across coincident bank vertices without welding materials,
+// displacing the wet line or smoothing across retaining walls.
+export function smoothBankNormals(g, ids) {
+  const p=g.attributes.position.array, n=g.attributes.normal.array
+  const groups=new Map(), next=new Int32Array(ids.length)
+  const bits=new Uint32Array(p.buffer,p.byteOffset,p.length)
+  for (let i=0;i<ids.length;i++) {
+    const k=3*ids[i]
+    const key=Math.imul(bits[k],73856093)^Math.imul(bits[k+1],19349663)^Math.imul(bits[k+2],83492791)
+    next[i]=groups.get(key) || 0
+    groups.set(key,i+1)
+  }
+  for (const head of groups.values()) {
+    if (!next[head-1]) continue
+    const a=3*ids[head-1]
+    let x=0,y=0,z=0
+    for (let i=head;i;i=next[i-1]) {
+      const k=3*ids[i-1]
+      if (p[k]!==p[a] || p[k+1]!==p[a+1] || p[k+2]!==p[a+2] || n[k+1]<.5) continue
+      x+=n[k]; y+=n[k+1]; z+=n[k+2]
+    }
+    if (y<=0) continue
+    const length=Math.hypot(x,y,z)
+    for (let i=head;i;i=next[i-1]) {
+      const k=3*ids[i-1]
+      if (p[k]!==p[a] || p[k+1]!==p[a+1] || p[k+2]!==p[a+2] || n[k+1]<.5) continue
+      n[k]=x/length; n[k+1]=y/length; n[k+2]=z/length
+    }
+  }
+}
+
 export function conformBanks(indices, xyz, lake, tones, flow, makeVertex) {
   if (!indices.length || !lake.length) return
   const points = new Map(), edges = new Map()

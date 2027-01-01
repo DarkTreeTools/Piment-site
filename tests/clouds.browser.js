@@ -158,9 +158,13 @@ export async function cloudRegression() {
       panel.getElementById('close').click()
       capture('restored')
     }
+    // At half resolution the old 1.6x view can remain in the overview.
+    // Enter the adaptive cut first, then exercise its GPU morph.
+    state.zoom = 8
+    draw()
     state.angle += .65
     state.pitch = .32
-    state.zoom = 1.6
+    state.zoom = 4
     setRelief(2)
     capture('oblique')
     if (land.morph) {

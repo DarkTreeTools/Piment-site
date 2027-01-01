@@ -1,4 +1,5 @@
 import { T } from './math.js'
+import { crown } from './overview.js'
 import { markRange } from './terrain-ranges.js'
 
 function swap(array, a, b, width) {
@@ -92,9 +93,22 @@ export function createInstanceSelection(scene) {
     markRange(mesh.instanceColor, 3 * first, 3 * end)
   }
 
-  return camera => {
+  return (camera,overview) => {
     mainCamera = camera
     view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    for (const batch of batches) update(batch)
+    for (const batch of batches) {
+      const {mesh}=batch
+      if (overview && !mesh.alternate && mesh.geometry.attributes.color) {
+        mesh.alternate=crown(mesh.geometry)
+        mesh.addEventListener('dispose',()=>mesh.alternate.dispose())
+      }
+      if (mesh.alternate && !!overview!==!!batch.overview) {
+        ;[mesh.geometry,mesh.alternate]=[mesh.alternate,mesh.geometry]
+        mesh.boundingSphere=null
+        batch.version=-1
+        batch.overview=!!overview
+      }
+      update(batch)
+    }
   }
 }

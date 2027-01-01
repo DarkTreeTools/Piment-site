@@ -27,7 +27,8 @@ export function unifiedTree(ground, water, grid, dryCount) {
   // a single sample across a mixed fan. Store linear RGB before any overlays.
   const soil = new Uint8Array((cols-1)*(rows-1)*8)
   const { color, soilFinish } = ground.attributes
-  let original = 0
+  let original = 0, roadCells = 0, wetCells = 0
+  const seen = new Uint8Array((cols-1)*(rows-1))
   function collect(g, start, count, slot) {
     const p = g.attributes.position.array, ix = g.index?.array
     const mask = [0, 2, 6, 14, 0, 0, 1][slot]
@@ -53,6 +54,12 @@ export function unifiedTree(ground, water, grid, dryCount) {
       original++
       if (slot === 4 || slot === 5) leaf.locked = true
       if (!mask) continue
+      const cell=z*(cols-1)+x, flag=slot===WATER ? 1 : 2
+      if (!(seen[cell]&flag)) {
+        if (flag===1) wetCells++
+        else roadCells++
+        seen[cell]|=flag
+      }
       if (slot === WATER) leaf.wet = true
       else leaf.road = true
       triangles.push(p[3*a]/mapWidth+.5, p[3*a+2]/mapDepth+.5,
@@ -181,7 +188,7 @@ export function unifiedTree(ground, water, grid, dryCount) {
   }
   const { forest } = terrainPyramid(ground.attributes, ground.index.array.subarray(0,dryCount),
     grid, true, { tile, batch })
-  return { soil, root:forest[0], batches:[...batches.values()], original, triangles:Float32Array.from(triangles),
+  return { soil, root:forest[0], batches:[...batches.values()], original, roadCells, wetCells, triangles:Float32Array.from(triangles),
     normalSources:Int32Array.from(normalSources), points:Float32Array.from(points), colors:Uint8Array.from(colors),
     hydro:Float32Array.from(hydro), tones:Float32Array.from(tones) }
 }

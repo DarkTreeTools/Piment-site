@@ -2,7 +2,7 @@ import { createInstanceSelection } from '../engine/instance-selection.js'
 // Projette le GPX, charge les tuiles et construit la scène de terrain.
 import { prepareShoreGrid } from './shore-grid.js'
 import { shoreVectors, completeCut } from './shore-vectors.js'
-import { conformBanks } from './conform-banks.js'
+import { conformBanks, smoothBankNormals } from './conform-banks.js'
 import { fitWater, prepareRoadTiles } from './banks.js'
 import { incidentReporter } from '../diagnostics.js'
 import { circumferenceM, unitsPerMetre } from '../geo.js'
@@ -342,6 +342,7 @@ async function buildLand(
   await milestone(50, 'Building the terrain')
   const metres = unitsPerMetre(mapScale, origin.lat)
   const grid = terrainGrid(frame, metres)
+  const mode = new URLSearchParams(location.search).get('terrain') || 'unified'
   const { nx, nz, metre } = grid
   const inside = footprintMask(frame, nx * 2, nz * 2)
   const shoreJob = mappedTiles.size
@@ -617,7 +618,7 @@ async function buildLand(
     const bedTint = new Uint8Array(shoreSource.buffer, N, N)
     const shoals = paintShoals(cols, rows, stepX, stepZ, offshore, steepness, substrate,
       waterId, waterTypes, ink?.image.data, new Uint8Array(shoreSource.buffer, 0, N), bedTint)
-    const shoreIndices = []
+    const shoreIndices = [], bankVertices = []
     const detailNodes = detail?.bankNodes()
     const bankIds = detail ? waterId.slice() : waterId
     if (detail) for (let k=0; k<N; k++) {
@@ -802,6 +803,7 @@ async function buildLand(
           const lip = (0.16 + 0.05 * plants) * metre * factor * 4 * t * (1 - t)
           let y = p.y + (p.h - p.y) * t * t * (3 - 2 * t) + lip
           let idx = extra(p.x, y, p.z, tint)
+          bankVertices.push(idx)
           let green = Math.min(1, Math.max(0, 1 + p.dist / 0.29))
           let sand = Math.min(1, Math.max(0, 1 + p.dist / 0.095))
           let mix = 0.66 * green,
@@ -973,6 +975,8 @@ async function buildLand(
     g.setAttribute('color', new T.BufferAttribute(rgb.slice(0, num * 3), 3, true))
     g.setIndex(new T.BufferAttribute(indices.slice(0, used), 1))
     g.computeVertexNormals()
+    if (mode === 'unified') smoothBankNormals(g,bankVertices)
+    bankVertices.length=0
     let mat = groundMaterial(interval * metre * factor, min / interval)
     mat.flatShading = true
     const aoStart = performance.now()
@@ -1317,12 +1321,11 @@ async function buildLand(
   bakeContacts()
   contactsDone()
   const sectorsDone = timing.begin('Découpage spatial du terrain et de l’eau')
-  const mode = new URLSearchParams(location.search).get('terrain') || 'unified'
   const morph = ['morph','sdf','unified'].includes(mode) ? createMorphBatch(scene, hd) : null
   let featureMask = null
   if (mode === 'unified') {
     try {
-      featureMask = await createUnifiedTerrain(hd, water, grid, ink, signal, morph)
+      featureMask = await createUnifiedTerrain(hd, water, grid, ink, signal, morph, source)
     } catch (error) {
       signal.throwIfAborted()
       logIncident('Quadtree unifié', error)

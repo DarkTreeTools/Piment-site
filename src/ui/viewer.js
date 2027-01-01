@@ -213,6 +213,7 @@ function setRelief(value) {
   land.scene.traverse(m => {
     if (!m.isInstancedMesh || !m.name.startsWith('Biome ·')) return
     m.geometry.scale(1, (m.userData.lastRatio || 1) / reliefRatio, 1)
+    m.alternate?.scale(1, (m.userData.lastRatio || 1) / reliefRatio, 1)
     m.userData.lastRatio = reliefRatio
     m.boundingSphere = null
   })
