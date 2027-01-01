@@ -105,7 +105,7 @@ export function createGpuMorph(scene, surface, root) {
   material.customProgramCacheKey = original.customProgramCacheKey.bind(original)
   deform(material,texture)
   const depth = deform(new T.MeshDepthMaterial({ depthPacking:T.RGBADepthPacking }),texture)
-  const normals = deform(new T.MeshNormalMaterial({ side:T.DoubleSide,flatShading:true }),texture)
+  const normals = deform(new T.MeshNormalMaterial({ side:T.DoubleSide,flatShading:original.flatShading }),texture)
   normals.allowOverride = false
   let wire
   const wireframe = base => {

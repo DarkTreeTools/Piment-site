@@ -121,3 +121,12 @@ test('land cover labels align with 2x2 cells across atlas rows and layers', () =
   }
   assert.throws(()=>packSoil(cells,labels,grid,9,2),/dimensions/)
 })
+
+test('mixed fans reuse corresponding HD terrain samples, never water indices', () => {
+  const tree = scene(16)
+  assert.equal(tree.normalSources.length, tree.points.length/3)
+  for (let i=0; i<tree.normalSources.length; i++) {
+    const x = tree.points[3*i]+8, z = tree.points[3*i+2]+8
+    assert.equal(tree.normalSources[i], z*17+x)
+  }
+})

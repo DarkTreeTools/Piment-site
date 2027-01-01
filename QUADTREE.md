@@ -2,6 +2,12 @@
 
 Depuis la v0.403, le quadtree est actif par défaut. Importer un GPX avec ou sans `?terrain=unified`. Comparer avec `/?terrain=sdf` pour mesurer le changement de sélection, ou avec `/?terrain=legacy` pour retrouver le maillage complet. H commande les diagnostics.
 
+## Éclairage au zoom
+
+Le sol utilise les normales du maillage détaillé pour la lumière et l’occlusion ambiante. Les deux chemins de transition (CPU et GPU) interpolent les normales avec les hauteurs. Un éventail mixte reprend les normales des sommets du sol quand ils existent. Les points exclusivement aquatiques conservent la normale géométrique de l’éventail.
+
+Les trois cascades d’ombres couvrent des largeurs fixes de 0,7, √21 et 30 unités de scène. Leur centre suit le point visé par pas entiers de texels. Un changement de zoom seul ne modifie plus la taille des texels. En vue large, la zone de précision maximale reste centrée sur le point visé.
+
 ## Principe
 
 - À l’import, les découpes d’origine restent disponibles pour le pointage, les contacts et les vues rapprochées. Une racine couvre toute l’emprise. Les feuilles regroupent 4 × 4 cellules de référence, à pas variable selon le parcours.

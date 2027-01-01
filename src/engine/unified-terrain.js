@@ -65,8 +65,9 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
       if (node.fan) {
         reserve(node, node.wet ? BANK : ROAD, node.fan)
         if (node.wet) reserve(node, RIVER, node.fan)
+        // Only water-only samples lack a matching HD terrain vertex.
         const p = position.array, ids = node.fan
-        for (let i = 0; i < ids.length; i += 3) {
+        for (let i = 0; node.wet && i < ids.length; i += 3) {
           const a = 3*ids[i], b = 3*ids[i+1], c = 3*ids[i+2]
           const ux = p[b]-p[a], uy = p[b+1]-p[a+1], uz = p[b+2]-p[a+2]
           const vx = p[c]-p[a], vy = p[c+1]-p[a+1], vz = p[c+2]-p[a+2]
@@ -82,11 +83,17 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
     for (const child of node.children) prepare(child, region, block)
   }
   prepare(root)
+  // The full terrain already carries HD normals. Keep them through both
+  // morph paths instead of deriving lighting from the current triangles.
+  materials[0].flatShading = false
+  if (mask) mask.soil.flatShading = mask.bank.flatShading = false
   const gpu = createGpuMorph(hd.parent, hd, root)
   if (gpu) Object.assign(morph,gpu)
   for (const region of regions) region.block.bounds.union(region.bounds)
   for (let i=0; i<normal.count; i++) {
-    point.fromBufferAttribute(normal,i).normalize()
+    const source = tree.normalSources[i]
+    if (source >= 0) point.fromBufferAttribute(hd.geometry.attributes.normal,source)
+    else point.fromBufferAttribute(normal,i).normalize()
     normal.setXYZ(i,point.x,point.y,point.z)
   }
   for (const batch of batches) batch.lists.forEach(stream => {
@@ -113,6 +120,7 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
     part.userData.road = slot > 0 && slot < WATER
     part.renderOrder = (wet ? water : hd).renderOrder
     part.unified = true
+    part.terrainNormals = slot === 0 || slot === ROAD || slot === BANK
     // Read the packed order, not traversal order (shadow-only lists follow).
     part.debugLevels = draw => {
       let start=0, end=0, side=0

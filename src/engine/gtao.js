@@ -73,6 +73,9 @@ void main(){
 }`
 
 const normalMaterial = new T.MeshNormalMaterial({ side: T.DoubleSide, flatShading: true })
+// Three's global override remains faceted for buildings and vegetation.
+const terrainNormals = new T.MeshNormalMaterial({ side: T.DoubleSide })
+terrainNormals.allowOverride = false
 const surface = new T.WebGLRenderTarget(1, 1, {
   depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType),
   minFilter: T.NearestFilter,
@@ -137,10 +140,16 @@ export function updateHorizons(renderer, scene, camera, land) {
     shadows = renderer.shadowMap.enabled,
     override = scene.overrideMaterial
   const hidden = scene.children.filter(o => o.visible && (o.name === 'Ciel' || o.userData.routeOverlay))
+  const terrain = []
   try {
     for (const obj of hidden) obj.visible = false
     renderer.shadowMap.enabled = false
-    land.morph?.normalPass?.(true)
+    for (const part of land.sectors ?? []) {
+      if (!part.visible || !part.terrainNormals) continue
+      terrain.push(part, part.material)
+      part.material = terrainNormals
+    }
+    land.morph?.normalPass?.(true, terrainNormals)
     scene.overrideMaterial = normalMaterial
     renderer.setRenderTarget(surface)
     renderer.render(scene, camera)
@@ -150,6 +159,7 @@ export function updateHorizons(renderer, scene, camera, land) {
     previousLand = land.scene.uuid
     previousScale = land.scene.scale.y
   } finally {
+    for (let i = 0; i < terrain.length; i += 2) terrain[i].material = terrain[i+1]
     land.morph?.normalPass?.(false)
     scene.overrideMaterial = override
     for (const obj of hidden) obj.visible = true

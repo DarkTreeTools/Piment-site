@@ -21,7 +21,7 @@ export function unifiedTree(ground, water, grid, dryCount) {
   const sx = mapWidth / (cols - 1), sz = mapDepth / (rows - 1)
   const gx = (cols - 1) / 2, gz = (rows - 1) / 2
   const leaves = new Map(), batches = new Map(), triangles = []
-  const points = [], colors = [], hydro = [], tones = []
+  const points = [], normalSources = [], colors = [], hydro = [], tones = []
   const key = (x,z) => z * cols + x
   // Preserve the local linear palette and finish instead of stretching
   // a single sample across a mixed fan. Store linear RGB before any overlays.
@@ -74,7 +74,7 @@ export function unifiedTree(ground, water, grid, dryCount) {
     const n = node.n, border = new Map()
     const coverage = new Float64Array(n*n), corners = new Uint8Array(n*n)
     const kinds = new Uint8Array(n*n)
-    let nearest = Infinity, centerHeight, tint, wetInfo, wetTone
+    let nearest = Infinity, centerSource, centerHeight, tint, wetInfo, wetTone
     let low = Infinity, high = -Infinity, faces = 0, wet = false
     for (const block of blocks) {
       faces += block.count
@@ -107,14 +107,20 @@ export function unifiedTree(ground, water, grid, dryCount) {
             if (Math.abs(dx-Math.round(dx)) < .0001 && Math.abs(dz-Math.round(dz)) < .0001)
               corners[cell] |= kind
             const dist = (dx-n/2)**2 + (dz-n/2)**2
-            if (dist < nearest) { nearest = dist; centerHeight = h }
+            const source = liquid ? -1 : list[j]
+            if (dist < nearest) {
+              nearest = dist
+              centerHeight = h
+              centerSource = source
+            } else if (dist === nearest && centerSource < 0 && !liquid) centerSource = source
             low = Math.min(low,h)
             high = Math.max(high,h)
             if (Math.min(dx,n-dx,dz,n-dz) > .0001) continue
             const id = Math.round(dx*1e5) + 2000001*Math.round(dz*1e5)
             const old = border.get(id)
             if (old && Math.abs(old.y-h) > .0001) return
-            if (!old) border.set(id, { x:p[k], y:h, z:p[k+2], angle:Math.atan2(dz-n/2,dx-n/2) })
+            if (old && old.source < 0 && !liquid) old.source = source
+            if (!old) border.set(id, { source, x:p[k], y:h, z:p[k+2], angle:Math.atan2(dz-n/2,dx-n/2) })
           }
         }
       }
@@ -139,8 +145,9 @@ export function unifiedTree(ground, water, grid, dryCount) {
     node.faces = faces
     node.wet = wet
     node.fan = new Uint32Array(3*ring.length)
-    for (const q of [{ x:node.x, y:centerHeight, z:node.z }, ...ring]) {
+    for (const q of [{ x:node.x, y:centerHeight, z:node.z, source:centerSource }, ...ring]) {
       points.push(q.x,q.y,q.z)
+      normalSources.push(q.source)
       colors.push(...(tint ?? [91,112,62]))
       tones.push(...(wetTone ?? [0,0,0]))
       hydro.push(...(wetInfo ?? [0,0,0]))
@@ -171,6 +178,6 @@ export function unifiedTree(ground, water, grid, dryCount) {
   const { forest } = terrainPyramid(ground.attributes, ground.index.array.subarray(0,dryCount),
     grid, true, { tile, batch })
   return { soil, root:forest[0], batches:[...batches.values()], original, triangles:Float32Array.from(triangles),
-    points:Float32Array.from(points), colors:Uint8Array.from(colors),
+    normalSources:Int32Array.from(normalSources), points:Float32Array.from(points), colors:Uint8Array.from(colors),
     hydro:Float32Array.from(hydro), tones:Float32Array.from(tones) }
 }

@@ -79,16 +79,19 @@ float pimentShadow(sampler2D depths, vec4 coord, vec2 size, float bias, float sc
 }
 // The sun supplies direction and color. Only the first cascade contributes light.
 
-function alignMapShadows(focus, width) {
+function alignMapShadows(focus, legacyWidth) {
   const axis = sun.position.clone().normalize()
   const right = new V(axis.z, 0, -axis.x)
   if (right.lengthSq() < 1e-8) right.set(1, 0, 0)
   right.normalize()
   const up = new V().crossVectors(axis, right)
   const refresh = state.R.shadowMap.needsUpdate
-  // Match the classic shadow footprint across the entire map.
+  // Fixed world-space footprints keep texel size, bias and penumbra stable
+  // across zoom thresholds. Only the snapped focus follows the camera.
   const outer = 30
-  const inner = Math.min(outer / 5, Math.max(0.7, 2 ** Math.ceil(Math.log2(width * 0.2))))
+  // Keep the original projections for comparison with legacy rendering.
+  const inner = legacyWidth === undefined ? 0.7
+    : Math.min(outer / 5, Math.max(0.7, 2 ** Math.ceil(Math.log2(legacyWidth * 0.2))))
   const spans = mapLights.length === 3 ? [inner, Math.sqrt(inner * outer), outer] : [outer]
   mapLights[0].color.copy(sun.color)
   mapLights[0].intensity = sun.intensity

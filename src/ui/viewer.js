@@ -494,7 +494,7 @@ function drawView() {
   state.C.lookAt(focusHeight)
   marker.visible = false
   protectCamera()
-  alignMapShadows(focusHeight, f)
+  alignMapShadows(focusHeight, state.detailSpec?.land?.featureMask?.select ? undefined : f)
   atmosphere(state.S, focusHeight)
   if (!state.custom) {
     renderMap()

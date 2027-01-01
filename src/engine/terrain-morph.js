@@ -80,5 +80,8 @@ export function createMorphBatch(scene, surface) {
     }
     return count / 3
   }
-  return { begin, add, finish }
+  function normalPass(active, normals) {
+    mesh.material = active && !material.flatShading ? normals : material
+  }
+  return { begin, add, finish, normalPass }
 }
