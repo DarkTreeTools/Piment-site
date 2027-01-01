@@ -186,6 +186,7 @@ function setRelief(value) {
   if (!land?.scene) return
   setReliefRatio(value / land.factor)
   land.scene.scale.y = reliefRatio
+  projectedRoute.tracks = null
   land.scene.userData.fitDeckProfile?.(reliefRatio, 4 / land.factor)
   land.scene.userData.fitBridgeFrames?.(reliefRatio, 4 / land.factor)
   // Change the height of the bases without stretching trees and buildings.
@@ -273,6 +274,7 @@ $('reliefChoices').onclick = e => {
 function setRoadScale(unit, land, valid, lo, vertical) {
   pendingZoom = null
   projectedPoints.length = 0
+  projectedRoute.tracks = null
   guideCache = null
   if (state.detailSpec?.land !== land) state.detailSpec?.land?.ink?.dispose()
   state.detailSpec = { unit, land, valid, lo, vertical }
@@ -310,7 +312,50 @@ let drag = null
 let frame = 0
 const screenPaths = [],
   projectedPoints = []
+const projectedRoute = { matrix:new T.Matrix4(), tracks:null }
 state.activePoint = null
+
+// Profile hover, lighting changes and terrain morphs can redraw the same view.
+// The route depends on the camera, the viewport and the fitted deck heights.
+function projectRoute(proj, w, h, f, projectIntoView) {
+  const previous = projectedRoute
+  if (previous.tracks === state.modelTracks && previous.width === w &&
+      previous.height === h && previous.span === f && previous.matrix.equals(proj)) return
+  screenPaths.length = 0
+  let used = 0
+  for (let track of state.modelTracks) {
+    let arr = [],
+      px,
+      py
+    for (let j = 0; j < track.length; j++) {
+      const p = track[j], v = projectIntoView(p), { x, y } = v
+      if (v.z < -1 || v.z > 1) {
+        if (arr.length > 1) screenPaths.push(arr)
+        if (arr.length) arr = []
+        px = py = undefined
+        continue
+      }
+      if (j && j < track.length - 1 && (x - px) ** 2 + (y - py) ** 2 < 0.2) continue
+      const point = (projectedPoints[used++] ??= {})
+      point.x = x
+      point.y = y
+      point.p = p
+      point.z = v.z
+      point.split = 0
+      arr.push(point)
+      px = x
+      py = y
+    }
+    if (arr.length > 1) screenPaths.push(arr)
+  }
+  updateRoad(w, h, f, screenPaths)
+  previous.matrix.copy(proj)
+  previous.width = w
+  previous.height = h
+  previous.span = f
+  previous.tracks = state.modelTracks
+}
+
 // La caméra ne change pas le segment le plus proche. Relire ses hauteurs
 // pour suivre les ajustements de tablier quand le relief change.
 const nearestSegments = new WeakMap()
@@ -529,35 +574,7 @@ function drawView() {
   pen.lineJoin = 'round'
   pen.lineCap = 'round'
   pen.beginPath()
-  screenPaths.length = 0
-  let used = 0
-  for (let track of state.modelTracks) {
-    let arr = [],
-      px,
-      py
-    for (let j = 0; j < track.length; j++) {
-      let p = track[j],
-        { x, y } = projectIntoView(p)
-      if (v.z < -1 || v.z > 1) {
-        if (arr.length > 1) screenPaths.push(arr)
-        if (arr.length) arr = []
-        px = py = undefined
-        continue
-      }
-      if (j && j < track.length - 1 && (x - px) ** 2 + (y - py) ** 2 < 0.2) continue
-      const point = (projectedPoints[used++] ??= {})
-      point.x = x
-      point.y = y
-      point.p = p
-      point.z = v.z
-      point.split = 0
-      arr.push(point)
-      px = x
-      py = y
-    }
-    if (arr.length > 1) screenPaths.push(arr)
-  }
-  updateRoad(w, h, f, screenPaths)
+  projectRoute(proj, w, h, f, projectIntoView)
   if (guides.open && !guides.hidden) drawGuides(state.detailSpec.land, project)
   updateHorizons(state.R, state.S, state.C, state.detailSpec?.land)
   renderMap()
