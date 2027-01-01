@@ -4,7 +4,7 @@ import { unifiedTree, WATER } from '../src/world/unified-tree.js'
 import { selectTerrain } from '../src/engine/terrain-lod.js'
 import { rasterFeatures } from '../src/world/feature-pages.js'
 
-function scene(n, { hole = false, wall = false, peak = false } = {}) {
+function scene(n, { hole = false, wall = false, peak = false, painted = false } = {}) {
   const grid = { cols:n+1, rows:n+1, mapWidth:n, mapDepth:n }
   const points = [], land = [], road = [], water = []
   for (let z=0; z<=n; z++) for (let x=0; x<=n; x++)
@@ -29,6 +29,12 @@ function scene(n, { hole = false, wall = false, peak = false } = {}) {
     position:{array:new Float32Array(points)}, color:{array:new Uint8Array(points.length)},
     soilFinish:{array:new Uint8Array(points.length/3*2)},
   }}
+  if (painted) {
+    for (let i=0; i<points.length/3; i++) {
+      geometry.attributes.color.array.set([i%(n+1) < 8 ? 0 : 120,80,100],3*i)
+      geometry.attributes.soilFinish.array.set([128,210],2*i)
+    }
+  }
   const pool = { attributes:{ position:{array:new Float32Array(water),count:water.length/3},
     color:{array:new Float32Array(water.length)}, hydro:{array:new Float32Array(water.length)} } }
   return unifiedTree(geometry,pool,grid,land.length)
@@ -91,4 +97,13 @@ test('holes, retaining faces and high relief force local subdivision', () => {
     assert.ok(active.some(({node,indices}) => node.mixed && indices))
     assert.ok(active.some(({node,indices}) => node.mixed && !indices))
   }
+})
+
+test('mixed tiles keep per-cell soil gain and roughness without painting road or water', () => {
+  const { soil } = scene(16, { painted:true })
+  const sample = (x,z) => [...soil.slice(4*(16*z+x),4*(16*z+x+1))]
+  assert.deepEqual(sample(0,0), [0,40,50,210])
+  assert.deepEqual(sample(12,0), [60,40,50,210])
+  assert.deepEqual(sample(12,1), [0,0,0,0])
+  assert.deepEqual(sample(12,3), [0,0,0,0])
 })

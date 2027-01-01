@@ -126,7 +126,7 @@ export function updateSectors(land, camera, refreshShadows, height) {
     land.morph?.begin()
     stats.nodes = stats.saved = stats.maxError = stats.moving = 0
     if (land.featureMask?.select) {
-      changed = land.featureMask.select(view.elements, land.scene.scale.y, focal, camera.near, dt, stats)
+      changed = land.featureMask.select(view.elements, land.scene.scale.y, focal, camera.near, dt, stats, frustum, camera)
     } else for (const part of land.sectors) {
       const tree = part.terrainLOD
       if (!tree || (!tree.stats.moving && !frustum.intersectsBox(part.geometry.boundingBox))) continue

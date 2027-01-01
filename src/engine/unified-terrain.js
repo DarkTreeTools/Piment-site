@@ -11,7 +11,7 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
   if (!root) throw Error('Terrain vide')
   const { mapWidth, mapDepth, cols, rows } = grid
   const sx = mapWidth / (cols - 1), sz = mapDepth / (rows - 1)
-  const mask = tree.points.length ? await featureMaterials(hd, water, grid, ink, tree.triangles, signal) : null
+  const mask = tree.points.length ? await featureMaterials(hd, water, grid, ink, tree.triangles, signal, tree.soil) : null
   signal.throwIfAborted()
   const position = new T.BufferAttribute(tree.points, 3)
   const color = new T.BufferAttribute(tree.colors, 3, true)
@@ -22,18 +22,29 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
   materials[ROAD] = mask?.soil
   materials[BANK] = mask?.bank
   materials[RIVER] = mask?.river
-  const parts = [], streams = []
+  const parts = [], streams = [], regions = []
   function reserve(node, slot, indices) {
     if (!indices?.length) return
     const stream = node.batch.lists[slot] ??= {
-      slot, capacity:0, previous:[], next:[], bounds:new T.Box3(),
+      slot, capacity:0, previous:[], next:[], hidden:[], selection:[], bounds:new T.Box3(),
     }
     stream.capacity += indices.length
     const p = slot >= ROAD ? position : (slot === WATER ? water : hd).geometry.attributes.position
-    for (const i of indices) stream.bounds.expandByPoint(point.fromBufferAttribute(p,i))
+    for (const i of indices) {
+      point.fromBufferAttribute(p,i)
+      stream.bounds.expandByPoint(point)
+      node.region.bounds.expandByPoint(point)
+    }
   }
   const point = new T.Vector3()
-  function prepare(node) {
+  function prepare(node, region) {
+    // The largest selectable fan spans 16 cells. Use its entire subtree,
+    // including cut road and bank vertices, to bound every possible LOD.
+    if (node.n <= 16 && !region) {
+      region = { bounds:new T.Box3(), visible:true }
+      regions.push(region)
+    }
+    node.region = region
     if (node.mixed) {
       node.slots?.forEach((indices, slot) => reserve(node, slot, indices))
       if (node.fan) {
@@ -53,7 +64,7 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
         }
       }
     } else if (node.fine) reserve(node, 0, node.fine)
-    for (const child of node.children) prepare(child)
+    for (const child of node.children) prepare(child, region)
   }
   prepare(root)
   for (let i=0; i<normal.count; i++) {
@@ -84,47 +95,73 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
     part.userData.road = slot > 0 && slot < WATER
     part.renderOrder = (wet ? water : hd).renderOrder
     part.unified = true
+    // Keep the complete index buffer for cascaded shadows and other cameras.
+    part.onBeforeRender = (_, scene, camera) => {
+      if (camera === mainCamera) geometry.setDrawRange(0, stream.visibleCount)
+    }
+    part.onAfterRender = () => geometry.setDrawRange(0, stream.fullCount)
     stream.geometry = geometry
     streams.push(stream)
     parts.push(part)
   })
   const stats = { roads:0, banks:0, saved:0, width:mask?.width ?? 0, height:mask?.height ?? 0 }
   const forest = [root]
-  let ready = false, submitted = 0
+  let ready = false, submitted = 0, mainCamera
+  // Track LOD in traversal order. Reordering the same triangles for the
+  // camera must not invalidate the shadow maps or horizon caches.
+  let changed = false
+  function queue(stream, target, list) {
+    const i = stream.cursor++
+    if (stream.selection[i] !== list) {
+      changed = true
+      stream.selection[i] = list
+    }
+    stream[target].push(list)
+  }
   function emit(node, indices) {
     const lists = node.batch.lists
+    const target = node.region.visible ? 'next' : 'hidden'
     if (!indices) {
       node.slots.forEach((list,slot) => {
-        lists[slot].next.push(list)
+        queue(lists[slot], target, list)
         submitted += list.length
       })
       return
     }
     if (node.mixed) {
-      lists[node.wet ? BANK : ROAD].next.push(indices)
-      if (node.wet) lists[RIVER].next.push(indices)
+      queue(lists[node.wet ? BANK : ROAD], target, indices)
+      if (node.wet) queue(lists[RIVER], target, indices)
       stats.roads += node.roads
       stats.banks += node.banks
       stats.saved += node.faces - indices.length / 3 * (node.wet ? 2 : 1)
       if (node.wet) submitted += indices.length
-    } else lists[0].next.push(indices)
+    } else queue(lists[0], target, indices)
     submitted += indices.length
   }
-  function select(view, vertical, focal, near, dt, lod) {
+  function select(view, vertical, focal, near, dt, lod, frustum, camera) {
+    mainCamera = camera
+    for (const region of regions) region.visible = frustum.intersectsBox(region.bounds)
     stats.roads = stats.banks = stats.saved = submitted = 0
-    for (const stream of streams) stream.next.length = 0
+    changed = false
+    for (const stream of streams) stream.cursor = stream.next.length = stream.hidden.length = 0
     selectTerrain(forest,sx,sz,view,vertical,focal,near,dt,morph,ready,lod,emit)
-    let changed = false
     for (const stream of streams) {
-      const { geometry, next, previous } = stream
+      if (stream.cursor !== stream.selection.length) {
+        changed = true
+        stream.selection.length = stream.cursor
+      }
+      const { geometry, next, previous, hidden } = stream
+      stream.visibleCount = 0
+      for (const list of next) stream.visibleCount += list.length
+      for (const list of hidden) next.push(list)
       if (previous.length === next.length && next.every((v,i) => v === previous[i])) continue
-      changed = true
       const index = geometry.index
       let offset = 0
       for (const list of next) {
         index.array.set(list, offset)
         offset += list.length
       }
+      stream.fullCount = offset
       geometry.setDrawRange(0,offset)
       if (offset) {
         index.clearUpdateRanges()

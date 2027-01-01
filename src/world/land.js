@@ -933,6 +933,7 @@ async function buildLand(
     }
     naturalMaterial(mat, habitatIds, nx, nz, mapWidth, mapDepth, landColors)
     hd = new T.Mesh(g, paving ? paving.materials(mat) : mat)
+    hd.userData.baseSoil = baseSoil
     hd.userData.hd = true
     hd.userData.dryCount = dryCount
     hd.userData.habitatIds = habitatIds

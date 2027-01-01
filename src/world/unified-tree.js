@@ -11,6 +11,10 @@ export function unifiedTree(ground, water, grid, dryCount) {
   const leaves = new Map(), batches = new Map(), triangles = []
   const points = [], colors = [], hydro = [], tones = []
   const key = (x,z) => z * cols + x
+  // Preserve the local linear palette and finish instead of stretching
+  // a single sample across a mixed fan. Alpha stores roughness.
+  const soil = new Uint8Array((cols-1)*(rows-1)*4)
+  const { color, soilFinish } = ground.attributes
   let original = 0
   function collect(g, start, count, slot) {
     const p = g.attributes.position.array, ix = g.index?.array
@@ -19,6 +23,12 @@ export function unifiedTree(ground, water, grid, dryCount) {
       const a = ix ? ix[i] : i, b = ix ? ix[i+1] : i+1, c = ix ? ix[i+2] : i+2
       const x = Math.floor((p[3*a] + p[3*b] + p[3*c]) / (3*sx) + gx)
       const z = Math.floor((p[3*a+2] + p[3*b+2] + p[3*c+2]) / (3*sz) + gz)
+      if (!slot && soilFinish && x >= 0 && z >= 0 && x < cols-1 && z < rows-1) {
+        const k = 4*(z*(cols-1)+x)
+        const gain = soilFinish.array[2*a]/255
+        for (let j=0; j<3; j++) soil[k+j] = Math.round(color.array[3*a+j]*gain)
+        soil[k+3] = soilFinish.array[2*a+1]
+      }
       const id = key(Math.max(0, Math.min(cols-2, x)) & ~3, Math.max(0, Math.min(rows-2, z)) & ~3)
       let leaf = leaves.get(id)
       if (!leaf) {
@@ -148,7 +158,7 @@ export function unifiedTree(ground, water, grid, dryCount) {
   }
   const { forest } = terrainPyramid(ground.attributes, ground.index.array.subarray(0,dryCount),
     grid, true, { tile, batch })
-  return { root:forest[0], batches:[...batches.values()], original, triangles:Float32Array.from(triangles),
+  return { soil, root:forest[0], batches:[...batches.values()], original, triangles:Float32Array.from(triangles),
     points:Float32Array.from(points), colors:Uint8Array.from(colors),
     hydro:Float32Array.from(hydro), tones:Float32Array.from(tones) }
 }

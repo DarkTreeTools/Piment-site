@@ -2,10 +2,10 @@ import { T } from './math.js'
 import { replaceShader } from '../shaders.js'
 import { featureProfiles } from '../world/feature-profiles.js'
 
-function generate(triangles, width, height, signal, bed) {
+function generate(triangles, width, height, signal, bed, soil) {
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('../world/feature-pages.worker.js', import.meta.url), { type: 'module' })
+    const worker = new Worker(new URL('../world/feature-pages.worker.js?v=079e261d86d4', import.meta.url), { type: 'module' })
     function close() {
       signal.removeEventListener('abort', cancel)
       worker.terminate()
@@ -14,13 +14,13 @@ function generate(triangles, width, height, signal, bed) {
     worker.onmessage = e => { close(); resolve(e.data) }
     worker.onerror = e => { close(); reject(new Error(e.message || 'SDF worker')) }
     signal.addEventListener('abort', cancel, { once: true })
-    worker.postMessage({ triangles, width, height, bed }, [triangles.buffer])
+    worker.postMessage({ triangles, width, height, bed, soil }, soil ? [triangles.buffer, soil.pixels.buffer] : [triangles.buffer])
   })
 }
 
-function maskMaterial(mat, texture, span, wet, bank = false) {
+function maskMaterial(mat, texture, span, wet, bank = false, palette = false) {
   const compile = mat.onBeforeCompile
-  mat.customProgramCacheKey = () => 'piment-feature-' + (wet ? 'water' : bank ? 'bank' : 'road')
+  mat.customProgramCacheKey = () => 'piment-feature-' + (palette ? 'palette-' : '') + (wet ? 'water' : bank ? 'bank' : 'road')
   mat.onBeforeCompile = function (s, renderer) {
     compile.call(this, s, renderer)
     s.uniforms.featureField = { value: texture }
@@ -38,12 +38,19 @@ function maskMaterial(mat, texture, span, wet, bank = false) {
  vec4 feature = mix(1.-smoothstep(vec4(-aa),vec4(aa),dist),coverage,smoothstep(.8,2.,footprint));
  ${wet ? 'if(feature.r < .5) discard;' : `
  ${bank ? 'if(feature.r >= .5) discard;' : 'feature.r = 0.;'}
+ ${palette ? `ivec3 dims = textureSize(featureField,0);
+ ivec2 cell = clamp(ivec2(fp),ivec2(0),dims.xy-1);
+ vec4 soilSample = texelFetch(featureField,ivec3(cell,dims.z-1),0);
+ if (soilSample.a > 0.) diffuseColor.rgb = soilSample.rgb;` : ''}
  vec3 roadWeight = vec3(max(0.,feature.g-feature.b),max(0.,feature.b-feature.a),feature.a);
  vec3 base = diffuseColor.rgb * (1.-feature.g)
    + vec3(.246,.191,.122)*roadWeight.x + vec3(.791,.730,.565)*roadWeight.y
    + vec3(.065,.076,.098)*roadWeight.z;
  diffuseColor.rgb=mix(base,vec3(.035,.224,.297),feature.r);`}
 `)
+    if (palette) s.fragmentShader = replaceShader(s.fragmentShader, '#include <roughnessmap_fragment>',
+      `#include <roughnessmap_fragment>
+       if (soilSample.a > 0.) roughnessFactor = soilSample.a;`)
   }
   return mat
 }
@@ -57,24 +64,28 @@ export async function prepareFeatureMask(hd, water, grid, ink, signal) {
   return legacyRegions({ landIds, waterIds, regions, soil, bank, river, width, height, w, d, cols, rows })
 }
 
-export async function featureMaterials(hd, water, grid, ink, triangles, signal) {
+export async function featureMaterials(hd, water, grid, ink, triangles, signal, pixels) {
   const { mapWidth: w, mapDepth: d, cols, rows } = grid
   const scale = Math.min(4, 2048 / Math.max(cols - 1, rows - 1))
   const width = 2 * Math.ceil((cols - 1) * scale / 2), height = Math.round((rows - 1) * scale)
   const attr = water?.geometry.attributes
   const bed = attr && { positions: attr.position.array, colors: attr.color.array, hydro: attr.hydro.array, span:[w,d] }
-  const data = await generate(triangles, width, height, signal, bed)
-  const texture = new T.DataArrayTexture(data, width, height, bed ? 3 : 2)
+  const palette = pixels && { pixels, cols:cols-1, rows:rows-1 }
+  const data = await generate(triangles, width, height, signal, bed, palette)
+  const texture = new T.DataArrayTexture(data, width, height, (bed ? 3 : 2) + (palette ? 1 : 0))
   texture.generateMipmaps = true
   texture.minFilter = T.LinearMipmapLinearFilter
   texture.magFilter = T.LinearFilter
   texture.needsUpdate = true
   hd.geometry.addEventListener('dispose', () => texture.dispose())
   const span = new T.Vector2(w, d)
-  const soil = maskMaterial(new T.MeshStandardMaterial({
+  const soil = new T.MeshStandardMaterial({
     vertexColors: true, side: T.DoubleSide, roughness: .84, flatShading: true,
-  }), texture, span, false)
-  const bank = maskMaterial(soil.clone(), texture, span, false, true)
+  })
+  const bank = soil.clone()
+  if (palette) soil.onBeforeCompile = bank.onBeforeCompile = hd.userData.baseSoil
+  maskMaterial(soil, texture, span, false, false, !!palette)
+  maskMaterial(bank, texture, span, false, true, !!palette)
   let river
   if (water) {
     // Reuse the original compile hook, including deck contacts, foam, HDR
