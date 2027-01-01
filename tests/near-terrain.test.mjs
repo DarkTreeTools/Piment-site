@@ -1,0 +1,100 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { T } from '../src/engine/math.js'
+import { createNearTerrain } from '../src/engine/near-terrain.js'
+import { createUnifiedTerrain } from '../src/engine/unified-terrain.js'
+
+function ground(n) {
+  const geometry = new T.BufferGeometry(), points = [], faces = []
+  for (let z=0; z<=n; z++) for (let x=0; x<=n; x++) {
+    points.push(x-n/2,(x+z)/8,z-n/2)
+    if (x === n || z === n) continue
+    const a = z*(n+1)+x, b = a+1, c = a+n+1
+    faces.push(a,c,b,b,c,c+1)
+  }
+  geometry.setAttribute('position',new T.Float32BufferAttribute(points,3))
+  geometry.setAttribute('color',new T.Uint8BufferAttribute(new Uint8Array(points.length).fill(106),3,true))
+  geometry.setAttribute('soilFinish',new T.Uint8BufferAttribute(new Uint8Array(2*(n+1)**2).fill(129),2,true))
+  geometry.setIndex(faces)
+  geometry.computeVertexNormals()
+  const hd = new T.Mesh(geometry,new T.MeshStandardMaterial())
+  hd.userData.dryCount = faces.length
+  hd.receiveShadow = hd.castShadow = true
+  new T.Scene().add(hd)
+  return hd
+}
+
+// Check all edge incidence counts and signed areas, including the interface
+// between leaves, after one leaf disappears and after the buffer grows.
+test('half-cell triangles preserve area, winding, original boundary and shared interiors', () => {
+  const hd = ground(4), close = createNearTerrain(hd)
+  const indices = hd.geometry.index.array
+  const top = indices.slice(0,48), bottom = indices.slice(48)
+  for (const rows of [2,4,4,2]) {
+    close.add(top)
+    if (rows === 4) close.add(bottom)
+    const extra = close.finish()
+    const g = close.mesh.geometry, count = g.drawRange.count
+    assert.equal(count,extra + rows*24)
+    assert.ok(extra > 0)
+    const edges = new Map(), p = g.attributes.position
+    let area = 0
+    for (let i=0; i<count; i+=3) {
+      const [a,b,c] = g.index.array.subarray(i,i+3)
+      const cross = (p.getZ(b)-p.getZ(a))*(p.getX(c)-p.getX(a))
+        - (p.getX(b)-p.getX(a))*(p.getZ(c)-p.getZ(a))
+      assert.ok(cross > 0)
+      area += cross/2
+      for (const [u,v] of [[a,b],[b,c],[c,a]]) {
+        assert.equal(p.getY(u),(p.getX(u)+p.getZ(u)+4)/8)
+        assert.equal(g.attributes.color.array[3*u],106)
+        assert.equal(g.attributes.soilFinish.array[2*u],129)
+        assert.ok(g.attributes.normal.getY(u) > .97)
+        const id = Math.min(u,v)*p.count+Math.max(u,v)
+        edges.set(id,(edges.get(id) ?? 0)+1)
+      }
+    }
+    assert.equal(area,4*rows)
+    let boundary = 0
+    for (const [id,hits] of edges) {
+      if (hits === 2) continue
+      assert.equal(hits,1)
+      const a = Math.floor(id/p.count), b = id%p.count
+      assert.equal(Math.hypot(p.getX(a)-p.getX(b),p.getZ(a)-p.getZ(b)),1)
+      boundary++
+    }
+    assert.equal(boundary,2*(rows+4))
+  }
+})
+
+test('quadtree switches once, preserves the shadow mesh and recovers after culling', async () => {
+  const hd = ground(4), camera = {}, lod = {}
+  const terrain = await createUnifiedTerrain(hd,null,{cols:5,rows:5,mapWidth:4,mapDepth:4},
+    null,new AbortController().signal,{})
+  const close = terrain.parts.find(m => m.terrainNear)
+  const base = terrain.parts.find(m => !m.terrainNear)
+  function select(spacing,visible=true) {
+    const frustum = {intersectsBox:()=>visible}
+    terrain.select({2:0,6:0,10:1,14:-98},1,100*spacing,.01,0,lod,frustum,camera)
+    const levels = []
+    terrain.debugTiles((x,z,n,level) => levels.push(level))
+    base.onBeforeRender(null,null,camera)
+    const fine = base.geometry.drawRange.count
+    base.onAfterRender()
+    assert.equal(base.geometry.drawRange.count,96)
+    assert.equal(fine+close.geometry.drawRange.count,visible ? 96+3*lod.nearExtra : 0)
+    return levels
+  }
+  assert.deepEqual(select(21),[0])
+  assert.deepEqual(select(25),[-2])
+  assert.ok(lod.nearExtra > 0)
+  const version = close.geometry.index.version
+  assert.deepEqual(select(20),[-2])
+  assert.equal(close.geometry.index.version,version)
+  assert.deepEqual(select(17),[0])
+  assert.deepEqual(select(21),[0])
+  assert.deepEqual(select(26),[-2])
+  assert.deepEqual(select(26,false),[])
+  assert.deepEqual(select(26),[-2])
+  assert.deepEqual(select(10),[0])
+})

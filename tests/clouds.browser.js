@@ -224,7 +224,24 @@ export async function cloudRegression() {
     if (land.featureMask) {
       state.zoom = 24
       capture('near')
-      if (unified) check(farWater.currentMap.value === land.ink, 'Zoom replaced the sediment field')
+      if (unified) {
+        check(farWater.currentMap.value === land.ink, 'Zoom replaced the sediment field')
+        const close = land.sectors.find(m => m.terrainNear)
+        // Centre the camera on a real land vertex, not on the wide river
+        // at the centre of the fixture. Use an overhead view of a dry cell.
+        const ground = land.hd.geometry
+        const id = ground.index.array[Math.floor(land.hd.userData.dryCount / 12)*6]
+        state.target.fromBufferAttribute(ground.attributes.position,id)
+        state.pitch = 1.5
+        state.zoom = 220
+        capture('close')
+        check(close?.visible && land.lod.nearExtra > 0, 'Close ground subdivision inactive')
+        check(close.receiveShadow && !close.castShadow, 'Duplicate shadow surface')
+        check(farWater.currentMap.value === land.ink, 'Lost river sediment at close range')
+        state.zoom = 1
+        capture('back')
+        check(!close.visible && !land.lod.nearExtra, 'Close ground left active at a distance')
+      }
     }
   } finally {
     delete performance.now

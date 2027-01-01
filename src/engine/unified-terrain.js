@@ -1,4 +1,5 @@
 import { createGpuMorph } from './gpu-morph.js'
+import { createNearTerrain } from './near-terrain.js'
 import { markRange } from './terrain-ranges.js'
 import { T } from './math.js'
 import { unifiedTree, WATER, ROAD, BANK, RIVER } from '../world/unified-tree.js'
@@ -45,7 +46,7 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
   const point = new T.Vector3()
   function prepare(node, region, block) {
     if (!block && node.n <= 128) {
-      block = { root:node, bounds:new T.Box3(), fullSize:0, detailed:false }
+      block = { root:node, bounds:new T.Box3(), fullSize:0, detailed:false, close:[] }
       blocks.push(block)
     }
     node.block = block
@@ -61,6 +62,16 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
     }
     node.region = region
     if (node.mixed) {
+      // Keep the regular grid separate from the already finer triangulation
+      // along roads and banks. Both still share the same material and draw.
+      if (node.regular) {
+        const ground = node.slots[0]
+        if (ground.length === node.regular) {
+          node.fine = ground
+          node.slots[0] = null
+        } else node.fine = ground.splice(0,node.regular)
+        reserve(node,0,node.fine)
+      }
       node.slots?.forEach((indices, slot) => reserve(node, slot, indices))
       if (node.fan) {
         reserve(node, node.wet ? BANK : ROAD, node.fan)
@@ -147,6 +158,8 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
   })
   const stats = { roads:0, banks:0, saved:0, width:mask?.width ?? 0, height:mask?.height ?? 0 }
   const forest = [root]
+  const close = createNearTerrain(hd)
+  parts.push(close.mesh)
   let ready = false, submitted = 0, mainCamera
   // Track LOD in traversal order. Reordering the same triangles for the
   // camera must not invalidate the shadow maps or horizon caches.
@@ -162,8 +175,17 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
   function emit(node, indices) {
     const lists = node.batch.lists
     const target = node.region.visible ? 'next' : 'hidden'
+    // Keep the original, coplanar surface in the shadow passes. Render
+    // either that surface or its subdivision in the main camera, never both.
+    if (node.fine && (!indices || indices === node.fine)) {
+      if (node.region.near) node.block.close.push(node.fine)
+      queue(lists[0], node.region.near ? 'hidden' : target, node.fine)
+      submitted += node.fine.length
+      if (indices) return
+    }
     if (!indices) {
       node.slots.forEach((list,slot) => {
+        if (!list) return
         queue(lists[slot], target, list)
         submitted += list.length
       })
@@ -184,22 +206,30 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
     // Only bypass a subtree already at full detail. If even its farthest
     // point exceeds the refinement threshold, no descendant can coarsen.
     // Keep its last complete buffer for the other cameras.
-    const limit = Math.max(sx,sz)*focal / 3
-    for (const block of blocks) {
-      const { min, max } = block.bounds
-      const far = -view[14] - view[2]*(view[2] < 0 ? max.x : min.x)
+    const scale = Math.max(sx,sz)*focal
+    function farthest({min,max}) {
+      return -view[14] - view[2]*(view[2] < 0 ? max.x : min.x)
         - view[6]*(view[6] < 0 ? max.y : min.y)
         - view[10]*(view[10] < 0 ? max.z : min.z)
-      block.stable = block.detailed && far < limit
+    }
+    for (const block of blocks) {
+      block.stable = block.detailed && farthest(block.bounds) < scale / 3
       block.outside = block.stable && !frustum.intersectsBox(block.bounds)
       block.root.skipTerrain = block.stable && !block.wasOutside
       block.wasOutside = block.outside
       block.detailed = true
     }
     for (const region of regions) {
-      if (region.block.outside) continue
+      if (region.block.outside) {
+        region.near = false
+        continue
+      }
       const visible = frustum.intersectsBox(region.bounds)
-      if (visible !== region.visible) region.block.root.skipTerrain = false
+      // Hysteresis in projected pixels per original cell. Require the
+      // whole region to be inside the full-resolution part of the tree.
+      const refine = visible && farthest(region.bounds) < scale / (region.near ? 18 : 24)
+      if (visible !== region.visible || refine !== region.near) region.block.root.skipTerrain = false
+      region.near = refine
       region.visible = visible
     }
     stats.roads = stats.banks = stats.saved = submitted = 0
@@ -208,6 +238,7 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
       // visible prefix and shadow tail. Rebuild on re-entry after culling.
       if (block.outside) block.root.skipTerrain = true
       if (block.root.skipTerrain) submitted += block.fullSize
+      else block.close.length = 0
     }
     changed = false
     for (const stream of streams) stream.cursor = stream.next.length = stream.hidden.length = 0
@@ -257,7 +288,12 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
       stream.next = previous
     }
     ready = true
-    lod.saved = original - submitted / 3
+    // Reuse the selected leaves even when a stable block skips traversal.
+    for (const block of blocks) {
+      if (!block.outside) for (const list of block.close) close.add(list)
+    }
+    lod.nearExtra = close.finish() / 3
+    lod.saved = original - submitted / 3 - lod.nearExtra
     return changed
   }
   // Read the live cut, including blocks reused without another selection.
@@ -268,7 +304,8 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
       const fan = mixed ? node.coarse && node.fan : node.phase === 0
       const moving = !mixed && node.phase > 0 && node.phase < 1
       if (fan || moving || node.slots || node.fine) {
-        draw(node.cellX, node.cellZ, node.n, moving ? -1 : fan ? node.n : 0)
+        const detail = node.region.near && node.fine?.refined
+        draw(node.cellX, node.cellZ, node.n, moving ? -1 : fan ? node.n : detail ? -2 : 0)
       } else for (const child of node.children) visit(child)
     }
     visit(root)
