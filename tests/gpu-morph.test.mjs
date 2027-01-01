@@ -1,3 +1,4 @@
+import { state } from '../src/state.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { T } from '../src/engine/math.js'
@@ -69,4 +70,18 @@ test('GPU normals follow the shading mode in both passes', () => {
   for (const mesh of scene.children) assert.equal(mesh.material.flatShading,false)
   morph.normalPass(true)
   for (const mesh of scene.children) assert.equal(mesh.material.flatShading,false)
+})
+
+test('only the GPU path releases the temporary per-patch source grids', t => {
+  const original = state.R
+  t.after(() => { state.R = original })
+  const gpu = sample()
+  for (const child of gpu.children) {
+    assert.equal(child.ids, null)
+    assert.equal(child.gpuOffsets[3], 0)
+  }
+  state.R = {capabilities:{maxTextureSize:2048, maxVertexTextures:1}}
+  const cpu = sample()
+  assert.equal(cpu.morph, null)
+  for (const child of cpu.children) assert.equal(child.ids.length,(child.n+1)**2)
 })

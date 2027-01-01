@@ -29,7 +29,7 @@ function terrainAtlas(root, source) {
         }
         return map.get(key)
       }
-      node.gpuOffsets = [offset, axis(axes[0],0), axis(axes[1],2)]
+      node.gpuOffsets = [offset, axis(axes[0],0), axis(axes[1],2), node.ids[0]]
     }
     for (const child of node.children) collect(child)
   }
@@ -149,14 +149,17 @@ export function createGpuMorph(scene, surface, root) {
     mesh.terrainWireframe = wireframe
     mesh.terrainTransition = true
     scene.add(mesh)
+    // Once the complete atlas exists, only the source of the constant
+    // colour and finish is needed. The CPU fallback keeps its original ids.
+    for (const node of nodes) node.ids = null
     delete group.nodes
   }
   function begin() {
     for (const g of groups.values()) g.count = 0
   }
   function add(node,phase) {
-    const g = groups.get(node.n), i = g.count++, ref = node.ids[0]
-    const [base,x,z] = node.gpuOffsets
+    const g = groups.get(node.n), i = g.count++
+    const [base,x,z,ref] = node.gpuOffsets
     g.patch.setXYZW(i,base,x,z,phase*phase*(3-2*phase))
     for (let j=0;j<3;j++) g.color.array[i*3+j] = source.color.array[ref*3+j]
     for (let j=0;j<2;j++) g.finish.array[i*2+j] = source.soilFinish.array[ref*2+j]

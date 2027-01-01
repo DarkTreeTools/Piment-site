@@ -3,14 +3,18 @@
 export function terrainPyramid(attributes, fine, grid, morph = false, mixed = null) {
   const { position: pos, color, soilFinish } = attributes
   const { cols, rows, mapWidth, mapDepth } = grid
-  const cells = new Map()
+  // A complete unified grid is dense. Keep sector-local or sparse inputs
+  // proportional to the number of populated cells. Zero means missing.
+  const dense = mixed && fine.length >= cols * rows ? new Uint32Array(cols * rows) : null
+  const cells = dense ? null : new Map()
   const roots = new Set()
   const side = 16
   for (let i = 0; i < fine.length; i += 6) {
     const v = fine[i] * 3
     const x = Math.round((pos.array[v] / mapWidth + .5) * (cols - 1))
     const z = Math.round((pos.array[v + 2] / mapDepth + .5) * (rows - 1))
-    cells.set(z * cols + x, i)
+    if (dense) dense[z * cols + x] = i + 1
+    else cells.set(z * cols + x, i)
     if (!mixed) roots.add((z - z % side) * cols + x - x % side)
   }
   const fixed = []
@@ -21,8 +25,9 @@ export function terrainPyramid(attributes, fine, grid, morph = false, mixed = nu
     const ids = new Int32Array(stride * stride).fill(-1)
     const original = []
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const offset = cells.get((z + j) * cols + x + i)
-      if (offset === undefined) return null
+      const cell = (z + j) * cols + x + i
+      const offset = dense ? dense[cell] - 1 : cells.get(cell)
+      if (offset === undefined || offset < 0) return null
       const k = j * stride + i
       const a = fine[offset], c = fine[offset + 1], b = fine[offset + 2], d = fine[offset + 5]
       // A seam in vertex identity can carry a material or colour change.
@@ -71,8 +76,9 @@ export function terrainPyramid(attributes, fine, grid, morph = false, mixed = nu
     if (n === 2) {
       for (let j = z; j < Math.min(z + 2, rows - 1); j++)
         for (let i = x; i < Math.min(x + 2, cols - 1); i++) {
-          const offset = cells.get(j * cols + i)
-          if (offset !== undefined) for (let k = 0; k < 6; k++) fixed.push(fine[offset + k])
+          const cell = j * cols + i
+          const offset = dense ? dense[cell] - 1 : cells.get(cell)
+          if (offset >= 0) for (let k = 0; k < 6; k++) fixed.push(fine[offset + k])
         }
       return
     }
