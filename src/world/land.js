@@ -1,7 +1,6 @@
-import { refineWater } from './local-water.js'
-import { adaptBank, bankSmoother, indexRing, refineBank, triangulate } from './shore-cdt.js'
 // Projette le GPX, charge les tuiles et construit la scène de terrain.
-import { prepareShoreGrid, smoothGrid } from './shore-grid.js'
+import { bankCoverage, channelFloor, channelSupport, prepareShoreGrid, smoothGrid } from './shore-grid.js'
+import { shoreVectors } from './shore-vectors.js'
 import { fitWater, filterVisibleDecks, prepareRoadTiles, bridgeShorelines } from './banks.js'
 import { incidentReporter } from '../diagnostics.js'
 import { circumferenceM, unitsPerMetre } from '../geo.js'
@@ -16,12 +15,18 @@ import { sceneryMap, quarryAtlas } from './scenery.js'
 import { townGrid } from './urban.js'
 import { TileReader, BinaryReader } from '../../lib/vector-tile.js'
 import { naturalType, naturalMaterial, miniBatch } from './vegetation.js'
-import { computeFrame, loadTerrainTiles } from './terrain-tiles.js'
+import { computeFrame, expandFrame, loadTerrainTiles } from './terrain-tiles.js'
+import { footprintMask } from './contour.js'
 import { naturalProfiles, propNoise } from './town.js'
 import { riverInk, waterMaterial } from '../engine/water.js'
+import { resolveChannels } from './hydrology.js'
+import { paintShoals, shelfRange } from './shoals.js'
 import { groundMaterial } from '../engine/ground.js'
+import { indexSurface } from '../engine/surface-bvh.js'
+import { installSectors } from '../engine/sectors.js'
 import { identifyDecks } from './bridges.js'
 import { gradeRoads } from './roads.js'
+import { contactSize, terrainContacts, deckContacts, applyContacts } from './occlusion.js'
 import { roadEnvelope } from './bends.js'
 import { replaceShader } from '../shaders.js'
 
@@ -34,12 +39,14 @@ async function buildLand(
   progress = () => {},
   timing,
   signal,
+  milestone = () => {},
 ) {
   const logIncident = incidentReporter()
   let { groups, valid } = parsed,
     points = groups.flat(),
     origin = points[0]
-  const frame = computeFrame(points)
+  const original = computeFrame(points)
+  const frame = local ? original : expandFrame(original, groups)
   const { projectX, projectZ, cx, cy, mapScale, mapWidth, mapDepth, zoom, tilesPerAxis, unit, x0, y0 } = frame
   let canvas = createCanvas()
   canvas.width = canvas.height = 960
@@ -53,7 +60,7 @@ async function buildLand(
       cos(Math.atan(Math.sinh(tau * (0.5 - cy))))) /
     mapScale
   const fieldsDone = timing.begin('Données agricoles')
-  const agJob = fieldAtlas(cx, cy, mapScale, mapWidth, mapDepth, local, signal)
+  const agJob = fieldAtlas(cx, cy, mapScale, mapWidth, mapDepth, local, signal, frame.loops)
     .catch(error => {
       logIncident('Agriculture', error)
       return { fields: [], sources: [], crop: [] }
@@ -62,14 +69,14 @@ async function buildLand(
   const northDone = timing.begin('Occupation du sol et hydrographie')
   let lookup = local
     ? null
-    : northAtlas(cx, cy, mapScale, mapWidth, mapDepth, minWidth, signal)
+    : northAtlas(cx, cy, mapScale, mapWidth, mapDepth, minWidth, signal, frame.loops)
         .catch(e => {
           logIncident('Atlas nord-américain', e)
           return null
         })
         .finally(northDone)
   const atlasDone = timing.begin('Biomes')
-  const atlasJob = biomeAtlas(cx, cy, mapScale, mapWidth, mapDepth).finally(atlasDone)
+  const atlasJob = biomeAtlas(cx, cy, mapScale, mapWidth, mapDepth, frame.loops).finally(atlasDone)
   // Le catalogue et les tuiles peuvent démarrer avant le décodage des biomes.
   atlasJob.catch(() => {})
   const sourceDone = timing.begin('Accès au catalogue cartographique')
@@ -138,23 +145,9 @@ async function buildLand(
   roadJob.catch(() => {})
 
   // Keep polygon shorelines independent of biome pixels and estimated channel widths.
-  const mode = new URLSearchParams(location.search).get('rives')
-  const useCdt = mode !== 'classique'
-  const adaptive = useCdt && mode !== 'cdt'
-  const shorePoints = new Map()
-  const widthCells = 4 * Math.round(mapWidth * 10)
-  const depthCells = 4 * Math.round(mapDepth * 10)
-  function rememberPoint(p, extent, x, y) {
-    if (p.x <= 0 || p.y <= 0 || p.x >= extent || p.y >= extent) return
-    const u = (x - x0 + p.x / extent) * unit
-    const v = (y - y0 + p.y / extent) * unit
-    if (u < 0 || v < 0 || u >= mapWidth || v >= mapDepth) return
-    const key = Math.floor(u / mapWidth * widthCells) + (widthCells + 1) * Math.floor(v / mapDepth * depthCells)
-    if (!shorePoints.has(key)) shorePoints.set(key, [])
-    shorePoints.get(key).push({ x: u - mapWidth / 2, z: v - mapDepth / 2 })
-  }
   const shoreCanvas = createCanvas(),
-    res = 2048
+    res = 3072
+  const vectors = shoreVectors(mapWidth, mapDepth, 4 * Math.round(mapWidth * 10), 4 * Math.round(mapDepth * 10))
   shoreCanvas.width = shoreCanvas.height = res
   const banks = shoreCanvas.getContext('2d'),
     mappedTiles = new Set()
@@ -200,12 +193,7 @@ async function buildLand(
           continue
         banks.beginPath()
         for (let ring of f.loadGeometry()) {
-          if (adaptive) {
-            indexRing(shorePoints, ring, f.extent, (x - x0) * unit, (y - y0) * unit,
-              unit, mapWidth, mapDepth, widthCells, depthCells)
-          } else if (useCdt) {
-            for (const p of ring) rememberPoint(p, f.extent, x, y)
-          }
+          vectors.add(ring, f.extent, (x - x0) * unit - mapWidth / 2, (y - y0) * unit - mapDepth / 2, unit, f)
           ring.forEach((p, j) => banks[j ? 'lineTo' : 'moveTo'](p.x / f.extent, p.y / f.extent))
           banks.closePath()
         }
@@ -324,6 +312,7 @@ async function buildLand(
   }
   const tilesDone = timing.begin('Tuiles, décodage et dessin')
   const { tiles, bundled, estimated, missing } = await loadTerrainTiles({
+    selected: frame.selected,
     x0,
     y0,
     mapWidth,
@@ -339,12 +328,14 @@ async function buildLand(
   })
   signal.throwIfAborted()
   tilesDone()
+  await milestone(50, 'Building the terrain')
   let nx = 2 * Math.round(mapWidth * 10),
     nz = 2 * Math.round(mapDepth * 10),
     heights = [],
     min = Infinity,
     max = -Infinity
   const metres = unitsPerMetre(mapScale, origin.lat)
+  const inside = footprintMask(frame, nx * 2, nz * 2)
   const shoreJob = mappedTiles.size
     ? prepareShoreGrid(
         { cols: nx * 2 + 1, rows: nz * 2 + 1, res, mappedTiles, x0, y0, unit, mapWidth, mapDepth, metres },
@@ -386,7 +377,13 @@ async function buildLand(
         let k = 4 * ((a & 255) + 256 * (b & 255))
         return tile[k] * 256 + tile[k + 1] + tile[k + 2] / 256 - 32768
       }
-      let center = elevation(Math.round(x), Math.round(y)) ?? 0,
+      let center =
+          elevation(Math.round(x), Math.round(y)) ??
+          elevation(u, v) ??
+          elevation(u + 1, v) ??
+          elevation(u, v + 1) ??
+          elevation(u + 1, v + 1) ??
+          NaN,
         dx = x - u,
         dy = y - v
       h =
@@ -398,12 +395,33 @@ async function buildLand(
   for (let j = 0; j <= nz; j++)
     for (let i = 0; i <= nx; i++) {
       let h = sampleMetres(i, j)
-      min = Math.min(min, h)
-      max = Math.max(max, h)
+      if (Number.isFinite(h) && inside((i / nx - 0.5) * mapWidth, (j / nz - 0.5) * mapDepth)) {
+        min = Math.min(min, h)
+        max = Math.max(max, h)
+      }
       heights.push(h)
     }
+  // Prolonger les échantillons de bord uniquement pour les filtres de lissage.
+  // Les coins sans tuile ne doivent pas former de falaises à l'altitude zéro.
+  if (frame.loops) {
+    if (!Number.isFinite(min)) throw Error('Relief absent du contour')
+    for (let j = 0; j <= nz; j++) {
+      const start = j * (nx + 1),
+        end = start + nx
+      let k = start
+      while (k <= end && !Number.isFinite(heights[k])) k++
+      if (k > end) {
+        heights.fill(min, start, end + 1)
+        continue
+      }
+      heights.fill(heights[k], start, k)
+      for (; k <= end; k++) if (!Number.isFinite(heights[k])) heights[k] = heights[k - 1]
+    }
+  }
   let metre = unitsPerMetre(mapScale, origin.lat),
     factor = Math.min(8, 3 / Math.max(0.001, (max - min) * metre)),
+    reliefRange = max - min,
+    defaultRelief = reliefRange < 100 ? 4 : reliefRange >= 1200 ? 1 : 2,
     scene = new T.Group()
   function gridHeight(i, j) {
     return (heights[j * (nx + 1) + i] - min) * metre * factor
@@ -508,7 +526,7 @@ async function buildLand(
         wetQueue.push(q)
       }
   }
-  const ink = riverInk(nx, nz, waterTypes, directions, flowSpeed, north?.reaches)
+  resolveChannels(waterTypes, nx, nz)
   const waterDone = timing.begin('Ajustement des plans d’eau')
   fitWater(nx, nz, coverMap, heights)
   waterDone()
@@ -516,35 +534,20 @@ async function buildLand(
     tones = [],
     flow = []
   let landColors = new Uint32Array(nx * nz),
-    walls = [],
-    positions = [],
-    colors = [],
     trees = [],
     houses = []
-  function vertex(i, j) {
-    return new V((i / nx - 0.5) * mapWidth, gridHeight(i, j), (j / nz - 0.5) * mapDepth)
-  }
-  function face(a, b, c, color) {
-    let col = new T.Color(color)
-    for (let p of [a, b, c]) {
-      positions.push(...p.toArray())
-      colors.push(col.r, col.g, col.b)
-    }
-  }
-  function edge(a, b) {
-    walls.push([a, b])
-  }
+  const bankSlope = new Uint8Array(nx * nz)
   for (let j = 0; j < nz; j++)
     for (let i = 0; i < nx; i++) {
-      let a = vertex(i, j),
-        b = vertex(i + 1, j),
-        c = vertex(i, j + 1),
-        e = vertex(i + 1, j + 1),
+      const h = gridHeight(i, j),
         cell = j * nx + i,
         k = coverMap[cell],
         region = biomeMap[cell]
-      a.region = region
-      let slope = Math.hypot(((b.y - a.y) * nx) / mapWidth, ((c.y - a.y) * nz) / mapDepth) / factor
+      const slope =
+        Math.hypot(
+          ((gridHeight(i + 1, j) - h) * nx) / mapWidth,
+          ((gridHeight(i, j + 1) - h) * nz) / mapDepth,
+        ) / factor
       let color = [
         slope > 0.42 ? 0xb4ae99 : 0x9dce68,
         0x48b9e4,
@@ -562,17 +565,13 @@ async function buildLand(
         habitatIds[cell] = 4
         coverMap[cell] = 7
       }
+      bankSlope[cell] = Math.round(255 * T.MathUtils.smoothstep(slope, 0.025, 0.38))
       if (habitatIds[cell] > 1) color = naturalProfiles[habitatIds[cell]][2]
       if (k !== 1) {
         landColors[cell] = color
-        face(a, c, b, color)
-        face(b, c, e, color)
       }
-      if (!i) edge(a, c)
-      if (!j) edge(b, a)
-      if (i === nx - 1) edge(e, b)
-      if (j === nz - 1) edge(c, e)
     }
+  const ink = riverInk(nx, nz, waterTypes, directions, flowSpeed, north?.reaches, coverMap)
   const meanLand = new T.Color(0),
     swatch = new T.Color()
   let dryCells = 0
@@ -582,30 +581,11 @@ async function buildLand(
       dryCells++
     }
   if (dryCells) scene.userData.landMean = meanLand.multiplyScalar(1 / dryCells)
-  let geometry = new T.BufferGeometry()
-  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
-  geometry.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-  geometry.computeVertexNormals()
   let interval = [1, 2, 5, 10, 20, 50, 100, 200, 500].find(i => i >= (max - min) / 18) || 1000
-  let ground = new T.Mesh(geometry, groundMaterial(interval * metre * factor, min / interval))
-  ground.userData.surface = true
-  scene.add(ground)
-  positions = []
-  colors = []
-  for (let [a, b] of walls) {
-    let c = a.clone().setY(-0.48),
-      d = b.clone().setY(-0.48)
-    face(a, b, c, 0xb39265)
-    face(b, d, c, 0xcaa476)
-  }
-  let sides = new T.BufferGeometry()
-  sides.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
-  sides.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-  sides.computeVertexNormals()
-  scene.add(new T.Mesh(sides, ground.material))
   // Two samples per terrain edge. Keep the shoreline on its original shared edge.
 
   baseDone()
+  await milestone(62, 'Connecting roads and rivers')
   const roadsDone = timing.begin('Attente réseau routier et raccords')
   const { mapped, completeTiles } = await roadJob
   roadsDone()
@@ -644,7 +624,7 @@ async function buildLand(
             ? (gridHeight(a + 1, b) + gridHeight(a, b + 1)) * 0.5
             : (gridHeight(a, b) + gridHeight(a + (i % 2), b + (j % 2))) * 0.5
         let value = estimated || mask[k] ? base : (sampleMetres(i * 0.5, j * 0.5) - min) * metre * factor
-        zGrid[k] = base + Math.max(-0.045, Math.min(0.045, value - base))
+        zGrid[k] = Number.isFinite(value) ? base + Math.max(-0.045, Math.min(0.045, value - base)) : base
       }
     // A continuous coverage field gives the shoreline sub-cell detail. Smooth
     // elevations with water-only weights so a steep bank cannot pull water up.
@@ -704,12 +684,7 @@ async function buildLand(
         for (let i = 1; i < cols - 1; i++) {
           let k = j * cols + i
           if (mapped[k] < 0.025 || nearby[k] > 0.39) continue
-          let strength = Math.min(1, mapped[k] * 11)
-          for (let b = -1; b <= 1; b++)
-            for (let a = -1; a <= 1; a++) {
-              let q = k + a + b * cols
-              channel[q] = Math.max(channel[q], strength * (a && b ? 0.38 : a || b ? 0.72 : 1))
-            }
+          channel[k] = channelFloor(mapped, k, cols)
         }
       for (let k = 0; k < N; k++) {
         if (nearby[k] < 0.002) continue
@@ -776,7 +751,9 @@ async function buildLand(
     for (let k = 0; k < N; k++) {
       if (breadth[k] > 0.42 || field[k] > 0.78) continue
       let fade = Math.min(1, (0.42 - breadth[k]) / 0.16)
-      let target = Math.max(channel[k], Math.min(0.85, oldFlow[k] * 1.28)) * fade
+      const support = k > cols && k < N - cols - 1 && k % cols && (k + 1) % cols
+        ? channelSupport(channel, k, cols) : 0
+      let target = Math.max(support * (1 - (bankDetail?.[k] || 0)), Math.min(0.85, oldFlow[k] * 1.28)) * fade
       if (target <= field[k]) continue
       let id = priorIds[k]
       if (id < 0) {
@@ -802,8 +779,15 @@ async function buildLand(
     const coverage = blur(field, 4),
       mass = blur(field, 18),
       mean = blur(level, 18)
-    for (let k = 0; k < N; k++)
-      coverage[k] += (field[k] - coverage[k]) * Math.max(mapped[k] * 0.78, (bankDetail?.[k] || 0) * 0.93)
+    // Reuse the channel scratch buffer for the signed contour. Keep the
+    // nonnegative area fractions separate for height and biome weights.
+    const contour = channel
+    for (let k = 0; k < N; k++) {
+      const confidence = Math.max(mapped[k], bankDetail?.[k] || 0)
+      coverage[k] += (field[k] - coverage[k]) * confidence * 0.94
+      contour[k] = bankCoverage(coverage[k], confidence, breadth[k])
+    }
+    vectors.align(contour, mapped, bankDetail)
     const gap = Math.min(mapWidth / (cols - 1), mapDepth / (rows - 1))
     let terrain = blur(zGrid, 6)
     for (let k = 0; k < N; k++) {
@@ -828,14 +812,35 @@ async function buildLand(
         }
       }
     }
-    for (let k = 0; k < N; k++) mask[k] = coverage[k] > 0.8 ? 1 : 0
+    // A narrow bend may connect on the detailed shore grid only. Resolve
+    // missing labels from connected wet samples without crossing a bank.
+    const unresolved = k => waterId[k] < 0 || waterTypes[waterId[k]] === 3
+    const pending = []
+    for (let k = 0; k < N; k++) {
+      mask[k] = coverage[k] > 0.8 ? 1 : 0
+      if (coverage[k] <= .345 || !unresolved(k)) continue
+      for (const j of [k-1,k+1,k-cols,k+cols]) {
+        if (coverage[j] > .345 && Math.abs(k%cols-j%cols)<=1 && !unresolved(j)) {
+          pending.push(j)
+          break
+        }
+      }
+    }
+    for (const k of pending) {
+      for (const j of [k-1,k+1,k-cols,k+cols]) {
+        if (coverage[j] > .345 && Math.abs(k%cols-j%cols)<=1 && unresolved(j)) {
+          waterId[j] = waterId[k]
+          pending.push(j)
+        }
+      }
+    }
     pits.carve(zGrid, cols, rows, coverage, metre, factor)
     const baseGrade = blur(zGrid, 2),
       originalLevel = level.slice()
-    if (network) filterVisibleDecks(network, mapWidth, mapDepth, cols, rows, coverage, baseGrade, level, gap)
+    if (network) filterVisibleDecks(network, mapWidth, mapDepth, cols, rows, contour, baseGrade, level, gap)
     const gradeDone = timing.begin('Géométrie routière et profils')
     const paving = network?.roads.length
-      ? gradeRoads(network, mapWidth, mapDepth, cols, rows, zGrid, mask, factor, coverage, level)
+      ? gradeRoads(network, mapWidth, mapDepth, cols, rows, zGrid, mask, factor, contour, level)
       : null
     gradeDone()
     // A broad height field avoids cutting a fresh notch at every triangle.
@@ -917,10 +922,14 @@ async function buildLand(
     }
     // Two-pass distance to land in metres. Map edges are not shores.
     const offshore = new Float32Array(N),
+      shoreSource = new Int32Array(N),
       stepX = mapWidth / (cols - 1) / metre,
       stepZ = mapDepth / (rows - 1) / metre,
       diag = Math.hypot(stepX, stepZ)
-    for (let k = 0; k < N; k++) if (coverage[k] > 0.345) offshore[k] = 2000
+    for (let k = 0; k < N; k++) {
+      if (contour[k] > 0.345) offshore[k] = 2000
+      shoreSource[k] = k
+    }
     for (let dir of [1, -1]) {
       for (let k = dir === 1 ? 0 : N - 1; k >= 0 && k < N; k += dir) {
         if (!offshore[k]) continue
@@ -928,17 +937,64 @@ async function buildLand(
           b = k - dir * cols,
           left = dir === 1 ? x > 0 : x < cols - 1,
           right = dir === 1 ? x < cols - 1 : x > 0
-        let t = left ? Math.min(offshore[k], offshore[k - dir] + stepX) : offshore[k]
-        if (b >= 0 && b < N)
-          t = Math.min(
-            t,
-            offshore[b] + stepZ,
-            left ? offshore[b - dir] + diag : 2000,
-            right ? offshore[b + dir] + diag : 2000,
-          )
+        // Keep the source bank of the winning distance, including diagonals.
+        let t = offshore[k], source = k
+        if (left && offshore[k - dir] + stepX < t) {
+          source = k - dir
+          t = offshore[source] + stepX
+        }
+        if (b >= 0 && b < N) {
+          if (offshore[b] + stepZ < t) {
+            source = b
+            t = offshore[b] + stepZ
+          }
+          if (left && offshore[b - dir] + diag < t) {
+            source = b - dir
+            t = offshore[source] + diag
+          }
+          if (right && offshore[b + dir] + diag < t) {
+            source = b + dir
+            t = offshore[source] + diag
+          }
+        }
+        shoreSource[k] = shoreSource[source]
         offshore[k] = t
       }
     }
+    // Signed washes: vegetation vs stone, sand vs silt. Average adjacent
+    // land cells only, as the fine shoreline can cut across a coarse water cell.
+    const green = new Int8Array(N), substrate = new Int8Array(N), steepness = new Uint8Array(N)
+    const plants = [0, 0, 38, 58, -100, 45, 82, 100, 5, -8, -88, 0, -48, -70, 85, 64, 76]
+    const earth = [0, 0, 25, 8, 0, -95, -65, -42, -100, 100, 8, 0, 0, 0, -12, -20, -16]
+    for (let k = 0; k < N; k++) {
+      if (offshore[k] > shelfRange || (!offshore[k] && !coverage[k])) continue
+      const q = shoreSource[k]
+      if (!offshore[q] && !green[q] && !substrate[q]) {
+        const x = (q % cols) / 2, z = Math.floor(q / cols) / 2
+        let g = 0, s = 0, slopeSum = 0, weight = 0
+        for (let j = Math.max(0, Math.floor(z)-1); j <= Math.min(nz-1, Math.floor(z)+1); j++)
+          for (let i = Math.max(0, Math.floor(x)-1); i <= Math.min(nx-1, Math.floor(x)+1); i++) {
+            const index = j * nx + i, cover = coverMap[index]
+            if (cover === 1) continue
+            const h = habitatIds[index]
+            const w = 1 / (.25 + (i+.5-x)**2 + (j+.5-z)**2)
+            g += w * (h ? plants[h] : cover === 3 ? -55 : 0)
+            s += w * (h ? earth[h] : cover === 4 ? -52 : 0)
+            slopeSum += w * bankSlope[index]
+            weight += w
+          }
+        green[q] = Math.round(g / (weight || 1))
+        substrate[q] = Math.round(s / (weight || 1))
+        steepness[q] = Math.round(slopeSum / (weight || 1))
+      }
+      green[k] = green[q]
+      substrate[k] = substrate[q]
+      steepness[k] = steepness[q]
+    }
+    // The nearest-bank indices are no longer needed. Reuse their storage.
+    const bedTint = new Uint8Array(shoreSource.buffer, N, N)
+    const shoals = paintShoals(cols, rows, stepX, stepZ, offshore, steepness, substrate,
+      waterId, waterTypes, ink?.image.data, new Uint8Array(shoreSource.buffer, 0, N), bedTint)
     const shoreIndices = []
     function bankVertex(p) {
       let u = Math.max(0, Math.min(cols - 1, (p.x / mapWidth + 0.5) * (cols - 1))),
@@ -951,8 +1007,8 @@ async function buildLand(
       function at(a) {
         return (1 - v) * ((1 - u) * a[k] + u * a[k + 1]) + v * ((1 - u) * a[k + cols] + u * a[k + cols + 1])
       }
-      let h = at(level),
-        cov = at(coverage)
+      let h = at(level) - 0.4 * metre * factor,
+        cov = at(contour)
       let id = waterId[k + (u > 0.5 ? 1 : 0) + (v > 0.5 ? cols : 0)]
       if (id < 0)
         for (let n of [k, k + 1, k + cols, k + cols + 1])
@@ -960,12 +1016,13 @@ async function buildLand(
             id = waterId[n]
             break
           }
-      const ceiling = 1.03 - Math.abs(at(baseGrade) - at(originalLevel)) / gap
-      let dist = Math.min(cov - 0.345, ceiling)
+      let limit = 1.03 - Math.abs(at(baseGrade) - at(originalLevel)) / gap
       if (p.r != null) {
         const edge = (network.halfWidth * 137) / 119,
           away = p.r - edge
-        dist = Math.min(dist, away / gap - 0.19)
+        // Stop the dry shoulder at the bridge abutment, not under the span.
+        const clearance = p.end < 0 ? Math.max(away, -p.end) : away
+        limit = Math.min(limit, clearance / gap - 0.19)
         // Catch sub-cell banks at the outside of a bend. Fade before leaving
         // the road cut, keeping the reference elevations and the deck intact.
         if (p.info?.nearest && p.end >= 0) {
@@ -974,41 +1031,64 @@ async function buildLand(
           h -= Math.max(0, h - ceiling) * (1 - t * t * (3 - 2 * t))
         }
       }
-      return { x: p.x, z: p.z, y: p.y, h, dist, ceiling, id, seaM: at(offshore) }
+      return {
+        x: p.x, z: p.z, y: p.y, h, dist: Math.min(cov - 0.345, limit), limit, id,
+        seaM: at(offshore), green: at(green), substrate: at(substrate), shelf: at(shoals),
+        tint: at(bedTint),
+      }
     }
-    function protectedBank(k) {
-      if (!paving) return false
-      for (let j = -2; j <= 2; j++)
-        for (let i = -2; i <= 2; i++) {
-          const n = k + i + j * cols
-          if (paving.cells.has(n) || paving.bridges.has(n) || paving.pinned[n]) return true
-        }
-      return false
-    }
-    const vertexBudget = 12000
-    const smoother = adaptive && mode !== 'adaptatif' ? bankSmoother(gap) : null
-    let addedVertices = 0
-    const localWater = smoother && mode !== 'lisse'
-    let patches4 = 0, patches8 = 0
-    let sampleBudget = 5400
-    let refinementMs = 0
-    function bankFace(poly, color, cell = null, sampled = false) {
+    function bankFace(poly, color) {
       if (poly.length < 3) return
-      let all = sampled ? poly : poly.map(bankVertex)
+      let all = poly.map(bankVertex)
+      // The road mesh is clipped separately to keep shoulders dry. Away from it,
+      // let actual polygon edges cut the face even when both banks fit inside it.
+      if (poly[0].r == null && all.some(p => p.id >= 0)) {
+        const pieces = vectors.trace(all)
+        if (pieces) {
+          const id = all.find(p => p.id >= 0).id
+          for (const { ring, wet } of pieces) {
+            const list = ring.map(p => {
+              if (p.dist != null) return wet ? p : { ...p, dist: Math.min(-0.02, p.dist) }
+              const point = bankVertex(p)
+              point.dist = 0
+              point.y = point.h
+              if (point.id < 0) point.id = id
+              return point
+            })
+            const emit = wet ? emitWater : emitLand
+            if (list.length === 3) emit(list)
+            else {
+              const faces = T.ShapeUtils.triangulateShape(
+                list.map(p => new T.Vector2(p.x, p.z)),
+                [],
+              )
+              for (const [i, j, k] of faces) emit([list[i], list[k], list[j]])
+            }
+          }
+          return
+        }
+      }
       function split(points, threshold) {
         let a = points.at(-1),
           dry = [],
           wet = []
         for (let b of points) {
           if (a.dist < threshold !== b.dist < threshold) {
-            let t = (threshold - a.dist) / (b.dist - a.dist),
-              mix = k => a[k] + t * (b[k] - a[k])
+            const hit = threshold === 0 ? vectors.crossing(a, b) : null
+            const usable = hit && a.limit + hit.t * (b.limit - a.limit) > 0
+            const t = usable ? hit.t : (threshold - a.dist) / (b.dist - a.dist)
+            const mix = k => a[k] + t * (b[k] - a[k])
             let q = {
               x: mix('x'),
               z: mix('z'),
               h: mix('h'),
               y: mix('y'),
               dist: threshold,
+              green: mix('green'),
+              substrate: mix('substrate'),
+              shelf: mix('shelf'),
+              tint: mix('tint'),
+              seaM: mix('seaM'),
               id: a.id >= 0 ? a.id : b.id,
             }
             dry.push(q)
@@ -1019,77 +1099,51 @@ async function buildLand(
         }
         return [dry, wet]
       }
-      const submerged = sampled && all.every(p => p.dist > 0)
-      const inland = sampled && all.every(p => p.dist < -0.075)
-      let [dry, wet] = submerged ? [[], all] : inland ? [all, []] : split(all, 0)
-      let [land, rim] = inland ? [all, []] : dry.length >= 3 ? split(dry, -0.075) : [dry, dry]
-      let waterFaces, rimFaces, landFaces
-      if (useCdt && cell !== null && wet.length >= 3 && dry.length >= 3 && (sampled || !protectedBank(cell))) {
-        const candidates = sampled ? null : shorePoints.get(cell)
-        const water = wet.slice(), border = rim.slice()
-        let added = 0
-        if (candidates && adaptive && addedVertices < vertexBudget)
-          added = adaptBank(water, border, candidates, gap, vertexBudget - addedVertices, !!smoother)
-        else if (candidates && !adaptive) refineBank(water, border, candidates, gap)
-        const waterMesh = triangulate(water)
-        const borderMesh = border.length >= 3 ? triangulate(border) : []
-        if (waterMesh && borderMesh) {
-          if (borderMesh.length) smoother?.join(water, border, waterMesh, borderMesh)
-          addedVertices += added
-          wet = water
-          rim = border
-          waterFaces = waterMesh
-          rimFaces = borderMesh
-          if (land.length >= 3) landFaces = triangulate(land)
+      let [dry, wet] = split(all, 0)
+      emitWater(wet)
+      emitLand(dry)
+      function emitWater(wet) {
+        if (wet.length >= 3) {
+          let id = wet.find(p => p.id >= 0)?.id
+          if (id != null)
+            for (let i = 2; i < wet.length; i++)
+              for (let p of [wet[0], wet[i - 1], wet[i]]) {
+                lake.push(p.x, p.h, p.z)
+                // Reuse the existing colour buffer to interpolate the bank field.
+                tones.push(p.seaM / 1000, p.tint / 255, p.shelf / 255)
+                flow.push(waterTypes[id], p.green * 0.01, p.substrate * 0.01)
+              }
         }
       }
-      if (wet.length >= 3) {
-        let id = wet.find(p => p.id >= 0)?.id
-        if (id != null) {
-          function emit(p) {
-            p.node?.water.push(lake.length)
-            lake.push(p.x, p.h, p.z)
-            // Reuse the existing colour buffer to interpolate the bank field.
-            tones.push((p.seaM || 0) / 1000, 1 + Math.max(0, p.dist), 1)
-            flow.push(waterTypes[id], directions[2 * id], directions[2 * id + 1])
-          }
-          if (waterFaces) {
-            for (const index of waterFaces) emit(wet[index])
-          } else {
-            for (let i = 2; i < wet.length; i++) {
-              emit(wet[0])
-              emit(wet[i - 1])
-              emit(wet[i])
-            }
-          }
-        }
+      function emitLand(dry) {
+        if (dry.length < 3) return
+        const [land, rim] = split(dry, -0.075)
+        groundFan(land, color || 0x91ac64)
+        groundFan(rim, color || 0x91ac64)
       }
-      if (dry.length < 3) return
-      function groundFan(list, tint, faces) {
+      function groundFan(list, tint) {
         if (list.length < 3) return
         let ids = list.map(p => {
           let t = Math.max(0, Math.min(1, 1 + p.dist / 0.19))
-          let y = p.y + (p.h - p.y) * t * t * (3 - 2 * t)
+          // A soft earthen lip that vanishes at both the waterline and pavement.
+          const soil = p.substrate * 0.01,
+            plants = p.green * 0.01
+          const lip = (0.16 + 0.05 * plants) * metre * factor * 4 * t * (1 - t)
+          let y = p.y + (p.h - p.y) * t * t * (3 - 2 * t) + lip
           let idx = extra(p.x, y, p.z, tint)
-          p.node?.ground.push(idx * 3)
           let green = Math.min(1, Math.max(0, 1 + p.dist / 0.29))
           let sand = Math.min(1, Math.max(0, 1 + p.dist / 0.095))
-          let mix = 0.8 * green,
+          let mix = 0.66 * green,
             base = idx * 3
           for (let j = 0; j < 3; j++) {
-            let shade = [71, 91, 38][j] * (1 - sand) + [158, 135, 72][j] * sand
+            const wet = [106, 94, 57][j] + soil * [32, 24, 12][j] - plants * [28, 9, 10][j]
+            let shade = [71, 91, 38][j] * (1 - sand) + wet * sand
             rgb[base + j] = Math.round(rgb[base + j] * (1 - mix) + shade * mix)
           }
           return idx
         })
-        if (faces) {
-          for (const index of faces) shoreIndices.push(ids[index])
-          return
-        }
         for (let i = 2; i < ids.length; i++) shoreIndices.push(ids[0], ids[i - 1], ids[i])
       }
-      groundFan(land, color || 0x91ac64, landFaces)
-      groundFan(rim, color || 0x91ac64, rimFaces)
     }
     function shorePoint(k) {
       return {
@@ -1107,9 +1161,22 @@ async function buildLand(
       num = 0,
       used = 0
     const colorsById = new Map()
-    const surfaceFinish = [0.93, 0.84, 0.98, 0.89, 0.95, 0.96, 0.97, 0.86, 0.91, 0.83, 0.92]
-    let finish = new Uint8Array(Math.ceil(xyz.length / 3)),
-      localFinish = 237
+    // Linear palette gain and perceptual roughness, indexed by land cover.
+    const surfaces = [
+      [0.54, 0.86],
+      [1, 0.45],
+      [0.65, 0.81],
+      [0.71, 0.76],
+      [0.57, 0.85],
+      [0.62, 0.84],
+      [0.49, 0.87],
+      [0.68, 0.83],
+      [0.86, 0.78],
+      [0.58, 0.68],
+      [0.62, 0.89],
+    ].map(([gain, roughness]) => [Math.round(gain * 255), Math.round(roughness * 255)])
+    let finish = new Uint8Array(2 * Math.ceil(xyz.length / 3)),
+      localFinish = surfaces[0]
     function vert(k, color) {
       if (refs[k] >= 0 && palette[k] === color) return refs[k]
       return (refs[k] = extra(
@@ -1129,12 +1196,13 @@ async function buildLand(
         xyz = v
         rgb = c
       }
-      if (num >= finish.length) {
+      if (2 * num >= finish.length) {
         let next = new Uint8Array(finish.length * 2)
         next.set(finish)
         finish = next
       }
-      finish[num] = localFinish
+      finish[2 * num] = localFinish[0]
+      finish[2 * num + 1] = localFinish[1]
       let col = colorsById.get(color)
       if (!col) {
         col = new T.Color(color)
@@ -1152,12 +1220,30 @@ async function buildLand(
     }
     for (let j = 0; j < nz; j++)
       for (let i = 0; i < nx; i++) {
-        let color = landColors[j * nx + i]
-        localFinish = Math.round(255 * (surfaceFinish[coverMap[j * nx + i]] ?? 0.93))
+        const cell = j * nx + i
+        let color = landColors[cell]
+        localFinish = surfaces[coverMap[cell]] ?? surfaces[0]
+        // A vector bank may expose dry ground inside a coarse water cell.
+        // Match both the colour and the material of the adjoining land.
+        if (!color) {
+          for (const q of [cell-1,cell+1,cell-nx,cell+nx,cell-nx-1,cell-nx+1,cell+nx-1,cell+nx+1]) {
+            if (!landColors[q] || Math.abs(q % nx - i) > 1) continue
+            color = landColors[q]
+            localFinish = surfaces[coverMap[q]] ?? surfaces[0]
+            break
+          }
+        }
         for (let y = 0; y < 2; y++)
           for (let x = 0; x < 2; x++) {
             let k = (2 * j + y) * cols + i * 2 + x
-            let shore = !color || coast[k] || coast[k + 1] || coast[k + cols] || coast[k + cols + 1]
+            if (
+              !inside(
+                ((2 * i + x + 0.5) / (cols - 1) - 0.5) * mapWidth,
+                ((2 * j + y + 0.5) / (rows - 1) - 0.5) * mapDepth,
+              )
+            )
+              continue
+            let shore = !landColors[cell] || coast[k] || coast[k + 1] || coast[k + cols] || coast[k + cols + 1]
             if (paving?.cells.has(k)) {
               paving.cut(k, color || 0x91ac64, extra, false, shore ? bankFace : null)
               continue
@@ -1167,28 +1253,8 @@ async function buildLand(
                 b = shorePoint(k + 1),
                 c = shorePoint(k + cols),
                 e = shorePoint(k + cols + 1)
-              const segments = localWater && sampleBudget >= 9 && refinementMs < 90 && shorePoints.get(k)
-              if (segments && segments.length > 1 && !protectedBank(k)) {
-                const first = segments[0]
-                const bend = segments.some(s => {
-                  const cross = s.u * first.v - s.v * first.u
-                  const dot = s.u * first.u + s.v * first.v
-                  return dot <= 0 || Math.abs(cross) > 0.45 * dot
-                })
-                const n = bend && sampleBudget >= 49 && patches8 < 48 ? 8 : 4
-                const startPatch = performance.now()
-                const emitFace = face => bankFace(face, color, k, true)
-                const refined = refineWater([a, b, c, e], segments, gap, n, bankVertex, emitFace)
-                refinementMs += performance.now() - startPatch
-                if (refined) {
-                  sampleBudget -= (n - 1) ** 2
-                  if (n === 8) patches8++
-                  else patches4++
-                  continue
-                }
-              }
-              bankFace([a, c, b], color, k)
-              bankFace([b, c, e], color, k)
+              bankFace([a, c, b], color)
+              bankFace([b, c, e], color)
               continue
             }
             let a = vert(k, color),
@@ -1203,11 +1269,7 @@ async function buildLand(
             indices[used++] = e
           }
       }
-    if (smoother) {
-      const finishSmoothing = timing.begin('Lissage des rives')
-      smoother.apply(lake, xyz)
-      finishSmoothing()
-    }
+    vectors.clear()
     let g = new T.BufferGeometry()
     if (shoreIndices.length) {
       let merged = new Uint32Array(used + shoreIndices.length)
@@ -1227,41 +1289,26 @@ async function buildLand(
     g.computeVertexNormals()
     let mat = groundMaterial(interval * metre * factor, min / interval)
     mat.flatShading = true
-    // Opposing slopes cancel on planar hills. Share the contact texture.
-    const aoStart = performance.now(),
-      shade = (terrainShade = new Uint8Array(1024 * 1024))
-    for (let j = 0; j < 1024; j++) {
-      const row = Math.round(((j + 0.5) * (rows - 1)) / 1024)
-      if (row < 3 || row >= rows - 3) continue
-      for (let i = 0; i < 1024; i++) {
-        const col = Math.round(((i + 0.5) * (cols - 1)) / 1024),
-          k = row * cols + col
-        if (col < 3 || col >= cols - 3 || coverage[k] > 0.345) continue
-        const twice = 2 * zGrid[k]
-        const bowl =
-          Math.max(0, zGrid[k - 3] + zGrid[k + 3] - twice) +
-          Math.max(0, zGrid[k - 3 * cols] + zGrid[k + 3 * cols] - twice)
-        shade[j * 1024 + i] = Math.min(94, (bowl * (cols - 1) * 40) / mapWidth)
-      }
-    }
+    const aoStart = performance.now()
+    terrainShade = terrainContacts(zGrid, cols, rows, mapWidth, mapDepth, coverage)
     g.userData.valleyMs = performance.now() - aoStart
-    g.setAttribute('soilFinish', new T.BufferAttribute(finish.subarray(0, num), 1, true))
+    g.setAttribute('soilFinish', new T.BufferAttribute(finish.subarray(0, 2 * num), 2, true))
     const baseSoil = mat.onBeforeCompile
     mat.onBeforeCompile = function (shader, renderer) {
       baseSoil.call(this, shader, renderer)
       shader.vertexShader =
-        'attribute float soilFinish; varying float vFinish;\n' +
+        'attribute vec2 soilFinish; varying vec2 vFinish;\n' +
         replaceShader(
           shader.vertexShader,
           '#include <begin_vertex>',
           '#include <begin_vertex>\nvFinish=soilFinish;',
         )
       shader.fragmentShader =
-        'varying float vFinish;\n' +
+        'varying vec2 vFinish;\n' +
         replaceShader(
           shader.fragmentShader,
           '#include <roughnessmap_fragment>',
-          '#include <roughnessmap_fragment>\nroughnessFactor=clamp(vFinish+.13*textureTone,.81,1.)*.795;',
+          '#include <roughnessmap_fragment>\ndiffuseColor.rgb*=vFinish.x; roughnessFactor=vFinish.y+.18*textureTone;',
         )
     }
     naturalMaterial(mat, habitatIds, nx, nz, mapWidth, mapDepth, landColors)
@@ -1269,7 +1316,7 @@ async function buildLand(
     hd.userData.hd = true
     hd.userData.habitatIds = habitatIds
     scene.add(hd)
-    ground.visible = false
+    hd.userData.surface = true
     hd.userData.lakeAt = (x, z) =>
       waterTypes[Math.floor((x / mapWidth + 0.5) * nx) + nx * Math.floor((z / mapDepth + 0.5) * nz)] === 1
     hd.userData.visibleWater = (x, z) => {
@@ -1281,13 +1328,14 @@ async function buildLand(
       v %= 1
       const at = a =>
         (a[k] * (1 - u) + a[k + 1] * u) * (1 - v) + (a[k + cols] * (1 - u) + a[k + cols + 1] * u) * v
-      return at(coverage) > 0.345 && Math.abs(at(baseGrade) - at(originalLevel)) < 1.03 * gap
+      return at(contour) > 0.345 && Math.abs(at(baseGrade) - at(originalLevel)) < 1.03 * gap
     }
     hd.userData.wetAt = (x, z) =>
       coverage[
         Math.round((x / mapWidth + 0.5) * (cols - 1)) + cols * Math.round((z / mapDepth + 0.5) * (rows - 1))
       ] > 0.18
     hd.userData.sample = (x, z) => {
+      if (!inside(x, z)) return -Infinity
       let u = (x / mapWidth + 0.5) * (cols - 1),
         v = (z / mapDepth + 0.5) * (rows - 1)
       if (u < 0 || v < 0 || u >= cols - 1 || v >= rows - 1) return -Infinity
@@ -1305,24 +1353,28 @@ async function buildLand(
       paving.align(hd.userData.sample, scene)
       end()
     }
-    if (localWater) timing.mark('Grille eau · ' + patches4 + ' cellules 4× · ' + patches8 + ' cellules 8×')
-    if (adaptive) timing.mark('Rives adaptatives · ' + addedVertices + ' sommets ajoutés')
     meshDone()
     buildMs = performance.now() - started
   }
 
+  let water
   if (lake.length) {
     let pool = new T.BufferGeometry()
     pool.setAttribute('hydro', new T.Float32BufferAttribute(flow, 3))
     pool.setAttribute('position', new T.Float32BufferAttribute(lake, 3))
     pool.setAttribute('color', new T.Float32BufferAttribute(tones, 3))
     pool.computeVertexNormals()
-    let water = new T.Mesh(pool, waterMaterial(false, { ink, w: mapWidth, d: mapDepth }))
+    water = new T.Mesh(pool, waterMaterial(false, { ink, w: mapWidth, d: mapDepth }))
     water.userData.water = true
     water.userData.surface = true
     scene.add(water)
   }
 
+  await milestone(73, 'Planting trees and placing buildings')
+  const indexDone = timing.begin('Index de pointage du terrain et de l’eau')
+  indexSurface(hd)
+  if (water) indexSurface(water)
+  indexDone()
   const plantsDone = timing.begin('Placement végétation et maisons')
   let clearance = createCanvas()
   clearance.width = clearance.height = 1024
@@ -1384,6 +1436,7 @@ async function buildLand(
     return !nearFall(p) && !hd.userData.wetAt(p.x, p.z) && streetClear(p)
   }
   function streetClear(p) {
+    if (!inside(p.x, p.z)) return false
     let u = Math.floor((p.x / mapWidth + 0.5) * 1024),
       v = Math.floor((p.z / mapDepth + 0.5) * 1024)
     return !buffer[4 * (v * 1024 + u) + 3]
@@ -1469,6 +1522,7 @@ async function buildLand(
   paintCorridor(0.035, 2.25, 0.012)
   const cityBuffer = corridor.getImageData(0, 0, 1024, 1024).data
   function cityClear(p) {
+    if (!inside(p.x, p.z)) return false
     if (nearFall(p) || pits.at(p.x, p.z)) return false
     let u = Math.floor((p.x / mapWidth + 0.5) * 1024),
       v = Math.floor((p.z / mapDepth + 0.5) * 1024)
@@ -1528,6 +1582,7 @@ async function buildLand(
     })
     miniBatch(forest, records, 0.045 * modelAssetScale)
   }
+  await milestone(83, 'Adding shadows and details')
   const forestDone = timing.begin('Arbres et maisons 3D')
   regional(trees)
   miniBatch(
@@ -1540,7 +1595,7 @@ async function buildLand(
   // Contact footprints in map space. One byte per texel, shared by all biomes.
   function bakeContacts() {
     const start = performance.now(),
-      n = 1024,
+      n = contactSize,
       data = terrainShade,
       sx = n / mapWidth,
       sz = n / mapDepth
@@ -1582,42 +1637,24 @@ async function buildLand(
               B = (X * v + Z * u) / rz
             const t = 1 - (boxy ? Math.max(A * A, B * B) : A * A + B * B)
             if (t <= 0) continue
-            const id = j * n + h
+            const id = 2 * (j * n + h)
             const shade = Math.round(255 * t * t * (3 - 2 * t))
             data[id] = Math.max(data[id], shade)
           }
         count++
       }
     })
-    const tex = new T.DataTexture(data, n, n, T.RedFormat)
-    hd.geometry.addEventListener('dispose', () => tex.dispose())
-    tex.magFilter = T.LinearFilter
-    tex.minFilter = T.LinearMipmapLinearFilter
-    tex.generateMipmaps = true
-    tex.needsUpdate = true
-    const mat = hd.material[0] || hd.material,
-      compile = mat.onBeforeCompile
-    mat.onBeforeCompile = function (shader, renderer) {
-      compile.call(this, shader, renderer)
-      shader.uniforms.contactMap = { value: tex }
-      shader.uniforms.contactSpan = { value: new T.Vector2(mapWidth, mapDepth) }
-      shader.fragmentShader =
-        'uniform sampler2D contactMap;uniform vec2 contactSpan;\n' +
-        replaceShader(
-          shader.fragmentShader,
-          '#include <roughnessmap_fragment>',
-          `
- float contact=texture2D(contactMap,groundPos.xz/contactSpan+.5).r;
- diffuseColor.rgb*=1.-.46*contact;
- #include <roughnessmap_fragment>`,
-        )
-    }
-    hd.geometry.addEventListener('dispose', () => tex.dispose())
+    const decks = network?.decks ?? []
+    deckContacts(data, decks, mapWidth, mapDepth)
+    applyContacts(hd, decks.length ? water : null, data, mapWidth, mapDepth)
     hd.userData.contactStats = { count, ms: performance.now() - start }
   }
   const contactsDone = timing.begin('Ombres de contact')
   bakeContacts()
   contactsDone()
+  const sectorsDone = timing.begin('Découpage spatial du terrain et de l’eau')
+  const sectors = installSectors(scene, water ? [hd, water] : [hd])
+  sectorsDone()
 
   function treeAt(x, z) {
     let i = Math.floor((x / mapWidth + 0.5) * nx),
@@ -1644,13 +1681,16 @@ async function buildLand(
     waterAt,
     minWidth,
     hd,
-    ground,
+    ground: hd,
+    sectors,
     buildMs,
     north,
     treeAt,
     nx,
     nz,
     min,
+    reliefRange,
+    defaultRelief,
     classAt,
     local: estimated,
     bundled,

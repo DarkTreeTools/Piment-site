@@ -4,6 +4,8 @@ import { replaceShader } from '../shaders.js'
 
 function groundMaterial(interval = 0.18, base = 0) {
   const material = new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide })
+  // Avec les nuages, les trois ombres et la LUT de Three, le sol utilise déjà 16 textures.
+  material.userData.soilFinish = true
   material.onBeforeCompile = shader => {
     // Extra normal offset only for grazing light on terrain, evaluated per vertex.
     shader.uniforms.terrainSun = { value: sun.position }
@@ -45,6 +47,12 @@ function groundMaterial(interval = 0.18, base = 0) {
  diffuseColor.rgb*=1.+textureTone-.24*contour;
  `,
       )
+    shader.fragmentShader = replaceShader(
+      shader.fragmentShader,
+      '#include <metalnessmap_fragment>',
+      `#include <metalnessmap_fragment>
+ roughnessFactor=clamp(roughnessFactor+.22*textureTone,.04,1.);`,
+    )
   }
   return material
 }

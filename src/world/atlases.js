@@ -9,6 +9,7 @@ import { requestData } from '../services.js'
 import { reachFlow, mainReaches } from './hydrology.js'
 import { Lerc, lercURL } from '../../lib/lerc.js'
 import { regionalManifest, regionalFile } from '../data.js'
+import { projectedTiles } from './footprint.js'
 function cyclingProfile(groups, project, valid) {
   const bins = new Map(),
     samples = [],
@@ -91,7 +92,7 @@ function cyclingProfile(groups, project, valid) {
   return { lines, localGrid, bind }
 }
 
-async function northAtlas(cx, cy, s, w, d, minWidth, signal) {
+async function northAtlas(cx, cy, s, w, d, minWidth, signal, loops) {
   const logIncident = incidentReporter()
   const lon = u => 360 * (cx + ((u - 0.5) * w) / s - 0.5),
     lat = v => (180 / PI) * Math.atan(Math.sinh(tau * (0.5 - cy - ((v - 0.5) * d) / s)))
@@ -114,11 +115,19 @@ async function northAtlas(cx, cy, s, w, d, minWidth, signal) {
   let keys = new Set(),
     tiles = new Map(),
     fail = 0
-  for (let j = 0; j <= 16; j++)
-    for (let i = 0; i <= 16; i++) {
-      let [x, y] = pixel(i / 16, j / 16)
-      keys.add(Math.floor(x / 256) + ',' + Math.floor(y / 256))
-    }
+  if (loops) {
+    keys = new Set(
+      projectedTiles(loops, p => {
+        const [x, y] = pixel(p.x / w + 0.5, p.z / d + 0.5)
+        return { x: x / 256, z: y / 256 }
+      }).keys(),
+    )
+  } else
+    for (let j = 0; j <= 16; j++)
+      for (let i = 0; i <= 16; i++) {
+        let [x, y] = pixel(i / 16, j / 16)
+        keys.add(Math.floor(x / 256) + ',' + Math.floor(y / 256))
+      }
   const hydroCanvas = createCanvas()
   hydroCanvas.width = hydroCanvas.height = 1024
   const reaches = []
@@ -180,7 +189,13 @@ async function northAtlas(cx, cy, s, w, d, minWidth, signal) {
       }
       if (isLake) brush.fill('evenodd')
       else {
-        if (segments.length) reaches.push({ segments, q: +f.attributes.DIS_AV_CMS || 0, ...current })
+        if (segments.length) reaches.push({
+          id: Number(f.attributes.HYRIV_ID),
+          next: Number(f.attributes.NEXT_DOWN),
+          segments,
+          q: +f.attributes.DIS_AV_CMS || 0,
+          ...current,
+        })
         brush.lineWidth = Math.min(16, (Math.max(minWidth, width) * 1024) / span)
         brush.lineCap = brush.lineJoin = 'round'
         for (let [a, b, x, y] of segments) {
@@ -307,7 +322,7 @@ async function northAtlas(cx, cy, s, w, d, minWidth, signal) {
 }
 
 // Cartographic selection, independent of the estimated line width.
-async function biomeAtlas(cx, cy, s, w, d) {
+async function biomeAtlas(cx, cy, s, w, d, loops) {
   const logIncident = incidentReporter()
   const { atlasNames: names, atlasKeys: tiles } = await regionalManifest(),
     cache = new Map(),
@@ -316,9 +331,12 @@ async function biomeAtlas(cx, cy, s, w, d) {
   const lon = u => 360 * (cx + ((u - 0.5) * w) / s - 0.5),
     lat = v => (180 / PI) * Math.atan(Math.sinh(tau * (0.5 - cy - ((v - 0.5) * d) / s)))
   let start = x => 3 * Math.floor(x / 3)
+  const selected =
+    loops && projectedTiles(loops, p => ({ x: lon(p.x / w + 0.5) / 3, z: lat(p.z / d + 0.5) / 3 }))
   for (let a = start(lat(1)); a <= start(lat(0)); a += 3)
     for (let b = start(lon(0)); b <= start(lon(1)); b += 3) {
       let key = a + ',' + b
+      if (selected && !selected.has(b / 3 + ',' + a / 3)) continue
       if (!tiles[key] || cache.size >= 12) continue
       let x = Math.max(0, Math.floor((lon(0) - b) * 750)),
         y = Math.max(0, Math.floor((a + 3 - lat(0)) * 750))

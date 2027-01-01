@@ -3,42 +3,110 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>
     Piment
   </title>
-  <link rel="stylesheet" href="css/style.css?v=58c9df7" />
-  <div id="rideLoading" role="status" aria-live="polite" hidden>
+  <link rel="stylesheet" href="css/style.css?v=8115bee" />
+  <span id="buildVersion">v0.40</span>
+  <span id="fpsMeter" hidden>— FPS</span>
+  <div id="rideLoading" lang="en" hidden>
     <div>
-      <svg
-        viewBox="0 0 100 64"
-        fill="none"
-        stroke="#163438"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
+      <svg class="rideVista" viewBox="0 0 480 180" aria-hidden="true">
         <defs>
-          <g id="bicycleWheel">
-            <circle r="17" stroke-width="4" />
-            <path
-              d="M-15 0H15M0-15V15M-10.6-10.6L10.6 10.6M-10.6 10.6L10.6-10.6"
-              stroke="#83a7a6"
-              stroke-width="1.6"
-            />
-            <path d="M0-17A17 17 0 0 1 10-13.75" stroke="#ff633a" stroke-width="4" />
-          </g>
+          <linearGradient id="dawn" x2="0" y2="1">
+            <stop stop-color="#8dd4d4" />
+            <stop offset=".8" stop-color="#fff2cf" />
+          </linearGradient>
+          <path id="fir" d="M0 0L-7 18H-4L-11 32H-6L-15 49H15L6 32H11L4 18H7Z" />
         </defs>
-        <g transform="translate(21 41)">
-          <g class="wheel"><use href="#bicycleWheel" /></g>
+        <path fill="url(#dawn)" d="M0 0H480V180H0Z" />
+        <circle cx="335" cy="65" r="37" fill="#ffdf96" />
+        <path
+          fill="#fffefa"
+          opacity=".82"
+          d="M33 49q4-6 19-6q16-20 34-2q14-3 23 8Z M367 68q5-6 15-6q19-18 33 0q14-1 18 6Z"
+        />
+        <path
+          fill="none"
+          stroke="#357574"
+          stroke-width="2"
+          stroke-linecap="round"
+          d="M221 40q6 0 9 5q3-5 9-5m8-11q4 0 7 4q3-4 7-4"
+        />
+        <path fill="#86b9b4" d="M0 111L68 69L93 83L152 30L208 84L246 65L292 99L377 49L404 76L480 42V160H0Z" />
+        <path
+          fill="#fff9e6"
+          d="M113 65L152 30L192 69L164 54L158 61L147 51L135 62L132 57Z M345 68L377 49L401 73L376 62L368 68L366 63Z"
+        />
+        <path fill="#559897" d="M0 66L78 89L145 76L262 126L370 84L410 95L480 70V156H0Z" />
+        <path fill="#277372" d="M0 90Q60 97 124 121T292 133T480 94V173H0Z" />
+        <g fill="#134c4e">
+          <use href="#fir" transform="translate(18 73) scale(1.5)" />
+          <use href="#fir" x="48" y="98" />
+          <use href="#fir" x="78" y="106" />
+          <use href="#fir" transform="translate(114 124) scale(.65)" />
+          <use href="#fir" transform="translate(361 117) scale(.7)" />
+          <use href="#fir" x="398" y="98" />
+          <use href="#fir" transform="translate(431 69) scale(1.6)" />
+          <use href="#fir" x="466" y="94" />
+          <path d="M0 131Q240 171 480 126V172H0Z" />
         </g>
-        <g transform="translate(79 41)">
-          <g class="wheel"><use href="#bicycleWheel" /></g>
+        <path d="M0 155H480V180H0Z" fill="#e4eee5" />
+        <path class="roadMarks" d="M0 169H480" stroke="#fffefa" stroke-width="3" stroke-dasharray="32 24" />
+        <ellipse cx="240" cy="162" rx="70" ry="4" fill="#15383c" opacity=".16" />
+        <g
+          transform="translate(172 82) scale(1.36)"
+          stroke="#132e33"
+          stroke-width="7"
+          fill="none"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+        >
+          <path d="M21 41L39 17H67L49 41H21M49 41L36 10M79 41L64 9" stroke="#fffefa" />
         </g>
-        <path d="M21 41L39 17H67L49 41H21M49 41L36 10M79 41L64 9" stroke="#f34827" stroke-width="4.5" />
-        <path d="M29 9H41M64 9H73Q81 9 77 16L74 18" stroke-width="4" />
-        <circle cx="49" cy="41" r="5" fill="#fffefa" stroke-width="3" />
-        <g transform="translate(49 41)">
-          <g class="crank" stroke-width="2.8"><path d="M0-8V8M-3 8H3M-3-8H3" /></g>
-        </g>
+        <svg
+          x="172"
+          y="82"
+          width="136"
+          height="87.04"
+          viewBox="0 0 100 64"
+          fill="none"
+          stroke="#163438"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <defs>
+            <g id="bicycleWheel">
+              <circle r="17" fill="#fffefa" fill-opacity=".8" stroke-width="4" />
+              <path
+                d="M-15 0H15M0-15V15M-10.6-10.6L10.6 10.6M-10.6 10.6L10.6-10.6"
+                stroke="#83a7a6"
+                stroke-width="1.6"
+              />
+              <path d="M0-17A17 17 0 0 1 10-13.75" stroke="#ff633a" stroke-width="4" />
+            </g>
+          </defs>
+          <g transform="translate(21 41)">
+            <g class="wheel"><use href="#bicycleWheel" /></g>
+          </g>
+          <g transform="translate(79 41)">
+            <g class="wheel"><use href="#bicycleWheel" /></g>
+          </g>
+          <path d="M21 41L39 17H67L49 41H21M49 41L36 10M79 41L64 9" stroke="#f34827" stroke-width="4.5" />
+          <path d="M29 9H41M64 9H73Q81 9 77 16L74 18" stroke-width="4" />
+          <circle cx="49" cy="41" r="5" fill="#fffefa" stroke-width="3" />
+          <g transform="translate(49 41)">
+            <g class="crank" stroke-width="2.8"><path d="M0-8V8M-3 8H3M-3-8H3" /></g>
+          </g>
+        </svg>
       </svg>
-      <div>Préparation de la ride…<small id="loadStep">Lecture du parcours</small></div>
+      <div class="ridePrep">
+        <div class="prepLabel">Pre-ride check</div>
+        <div class="prepRow">
+          <span id="loadStep" role="status">Checking the route…</span>
+          <span id="loadPercent" aria-hidden="true">0%</span>
+        </div>
+        <progress id="rideProgress" aria-label="Preparing your ride" max="100" value="0"></progress>
+        <div id="loadDetail"></div>
+      </div>
     </div>
   </div>
   <header>
@@ -82,9 +150,45 @@
     ><button id="reset" aria-label="Réinitialiser">↺</button><span id="mag"></span>
     <div id="reliefChoices" hidden role="group" aria-label="Amplification du relief de la maquette">
       <b>Relief</b><button type="button" data-height="1" aria-pressed="false">1×</button
-      ><button type="button" data-height="2" aria-pressed="false">2×</button
-      ><button type="button" data-height="4" aria-pressed="true">4×</button>
+      ><button type="button" data-height="2" aria-pressed="true">2×</button
+      ><button type="button" data-height="4" aria-pressed="false">4×</button>
     </div>
+    <button id="aoToggle" hidden aria-pressed="true" aria-label="Occlusion ambiante">AO ON</button>
+    <details id="fadeGuides" hidden>
+      <summary>Limites du fondu</summary>
+      <label style="color: #bd1429"
+        >Rouge · marge nette (100 %) <output id="clearValue"></output>
+        <input type="range" id="clearRadius" min="1" max="50" value="40" />
+      </label>
+      <label style="color: #114db9"
+        >Bleu · largeur du fondu (vers 0 %) <output id="fadeValue"></output>
+        <input type="range" id="fadeWidth" min="1" max="20" value="20" />
+      </label>
+      <label
+        >Nuages volumétriques
+        <input type="range" id="cloudAmount" min="0" max="100" value="100" />
+      </label>
+      <div id="fadeTotal"></div>
+      Pointillés · hors terrain
+    </details>
+    <button id="fpsToggle" type="button" aria-pressed="false">Afficher les FPS</button>
+    <button id="hydroToggle" type="button" hidden aria-pressed="false" title="Vert pour les rivières, rouge pour les lacs, gris pour les eaux non classées">Hydro · diagnostic</button>
+    <details id="cloudMotion" hidden>
+      <summary>Animation des nuages</summary>
+      <button type="button" id="cloudToggle" aria-pressed="true">Pause</button>
+      <label
+        >Vitesse du vent · <output id="windValue" for="windSpeed">2×</output>
+        <input id="windSpeed" type="range" min="0" max="3" step="0.1" value="2" />
+      </label>
+      <label
+        >Ombres du contour · <output id="shadowValue" for="shadowStrength">95 %</output>
+        <input id="shadowStrength" type="range" min="0" max="100" value="95" />
+      </label>
+      <label
+        >Ombres en altitude · <output id="highShadowValue" for="highShadowStrength">95 %</output>
+        <input id="highShadowStrength" type="range" min="0" max="100" value="95" />
+      </label>
+    </details>
     <details>
       <summary>Commandes</summary>
       Clic gauche · orbite<br />Molette · zoom<br />Bouton du milieu ou Maj + glisser · déplacement<br />Double-clic
@@ -193,7 +297,7 @@
       </button>
     </form>
   </aside>
-  <script type="importmap">{"imports":{"./data/ephemeris.js":"./data/ephemeris.js?v=12d7531f385a","./data/relief-quebec-v1.js":"./data/relief-quebec-v1.js?v=c7288f3c9be9","./lib/lerc.js":"./lib/lerc.js?v=22c840210135","./lib/proj4.js":"./lib/proj4.js?v=66ba13300e02","./lib/three.core.js":"./lib/three.core.js?v=0fe012844df2","./lib/three.module.js":"./lib/three.module.js?v=7d4937d72b2d","./lib/tz-lookup.js":"./lib/tz-lookup.js?v=dd2b58669e84","./lib/vector-tile.js":"./lib/vector-tile.js?v=828a32f53a9c","./src/config.js":"./src/config.js?v=954cd52fd9f5","./src/data.js":"./src/data.js?v=35de1eef379f","./src/diagnostics.js":"./src/diagnostics.js?v=9e302bae8e9a","./src/engine/atmosphere.js":"./src/engine/atmosphere.js?v=4d4c51c5cbc6","./src/engine/camera.js":"./src/engine/camera.js?v=cc3386dbea0c","./src/engine/context.js":"./src/engine/context.js?v=5180eb28bd75","./src/engine/ground.js":"./src/engine/ground.js?v=00ffbee5a4da","./src/engine/math.js":"./src/engine/math.js?v=e939e4993489","./src/engine/route-overlay.js":"./src/engine/route-overlay.js?v=25997c65217f","./src/engine/scene.js":"./src/engine/scene.js?v=8e9ef7d82d15","./src/engine/shadows.js":"./src/engine/shadows.js?v=a5a20a978c0b","./src/engine/sky.js":"./src/engine/sky.js?v=2c21fb7ef496","./src/engine/water.js":"./src/engine/water.js?v=22f0dcf1bd06","./src/geo.js":"./src/geo.js?v=766bec76ffc4","./src/main.js":"./src/main.js?v=ab6cd7fc3af3","./src/performance.js":"./src/performance.js?v=2d3f1bfea3d7","./src/services.js":"./src/services.js?v=1203b1261783","./src/shaders.js":"./src/shaders.js?v=1d713719ea5b","./src/state.js":"./src/state.js?v=f38549b31a4c","./src/tile-cache.js":"./src/tile-cache.js?v=eea7cb518f17","./src/ui/canvas.js":"./src/ui/canvas.js?v=0ccf92702de4","./src/ui/format.js":"./src/ui/format.js?v=a11d6b789932","./src/ui/importer.js":"./src/ui/importer.js?v=b121904ada1d","./src/ui/panel.js":"./src/ui/panel.js?v=3cf81915324e","./src/ui/profile.js":"./src/ui/profile.js?v=ae60f9f5ff6e","./src/ui/ride-form.js":"./src/ui/ride-form.js?v=8a793fe8109d","./src/ui/ride.js":"./src/ui/ride.js?v=69452f67b54f","./src/ui/sky.js":"./src/ui/sky.js?v=9988c6727740","./src/ui/terrain.js":"./src/ui/terrain.js?v=96ad1fe5b4d6","./src/ui/viewer.js":"./src/ui/viewer.js?v=2ca76b9b1fa9","./src/world/atlases.js":"./src/world/atlases.js?v=927869e8184a","./src/world/banks.js":"./src/world/banks.js?v=3454a97ab6d4","./src/world/bends.js":"./src/world/bends.js?v=6c8828bad2e2","./src/world/bridges.js":"./src/world/bridges.js?v=a83f0e177abf","./src/world/deck-grades.js":"./src/world/deck-grades.js?v=cbac17ee238f","./src/world/farm.js":"./src/world/farm.js?v=f11d468af3b7","./src/world/gpx.js":"./src/world/gpx.js?v=7013f41d7774","./src/world/hydrology.js":"./src/world/hydrology.js?v=f88176ece8e9","./src/world/local-water.js":"./src/world/local-water.js?v=98bf92338bc1","./src/world/land.js":"./src/world/land.js?v=a9b5ff8b037d","./src/world/ride.js":"./src/world/ride.js?v=4dd29b10129f","./src/world/road-axes.js":"./src/world/road-axes.js?v=2fb36c76bb1d","./src/world/road-mesh.js":"./src/world/road-mesh.js?v=85a33a1fb50e","./src/world/road-profiles.js":"./src/world/road-profiles.js?v=386e16e44e22","./src/world/road-sampler.js":"./src/world/road-sampler.js?v=b2db7dbcf477","./src/world/roads.js":"./src/world/roads.js?v=c365ca6cb271","./src/world/routing.js":"./src/world/routing.js?v=83c1356b08e3","./src/world/scenery.js":"./src/world/scenery.js?v=739e30da46b9","./src/world/shore-cdt.js":"./src/world/shore-cdt.js?v=775c03773615","./src/world/shore-grid.js":"./src/world/shore-grid.js?v=62a16100df14","./src/world/shoulders.js":"./src/world/shoulders.js?v=260ca6a9b1a1","./src/world/terrain-tiles.js":"./src/world/terrain-tiles.js?v=6e926f586666","./src/world/town.js":"./src/world/town.js?v=7fb6f771479e","./src/world/tracks.js":"./src/world/tracks.js?v=7e56e60658a1","./src/world/urban.js":"./src/world/urban.js?v=108811d2a628","./src/world/vegetation.js":"./src/world/vegetation.js?v=5096d14c3c87"}}</script>
+  <script type="importmap">{"imports":{"./data/ephemeris.js":"./data/ephemeris.js?v=12d7531f385a","./data/relief-quebec-v1.js":"./data/relief-quebec-v1.js?v=c7288f3c9be9","./lib/lerc.js":"./lib/lerc.js?v=22c840210135","./lib/proj4.js":"./lib/proj4.js?v=66ba13300e02","./lib/three.core.js":"./lib/three.core.js?v=0fe012844df2","./lib/three.module.js":"./lib/three.module.js?v=7d4937d72b2d","./lib/tz-lookup.js":"./lib/tz-lookup.js?v=dd2b58669e84","./lib/vector-tile.js":"./lib/vector-tile.js?v=828a32f53a9c","./src/config.js":"./src/config.js?v=ff6acf00caf3","./src/data.js":"./src/data.js?v=35de1eef379f","./src/diagnostics.js":"./src/diagnostics.js?v=9e302bae8e9a","./src/engine/atmosphere.js":"./src/engine/atmosphere.js?v=8442d2de63c8","./src/engine/bank.js":"./src/engine/bank.js?v=40c732781b6c","./src/engine/camera.js":"./src/engine/camera.js?v=62ffee9456ea","./src/engine/clouds.js":"./src/engine/clouds.js?v=96520b59f67a","./src/engine/context.js":"./src/engine/context.js?v=772dc779b11d","./src/engine/daylight.js":"./src/engine/daylight.js?v=1e6a44a64149","./src/engine/grading.js":"./src/engine/grading.js?v=c7c312df510f","./src/engine/ground.js":"./src/engine/ground.js?v=c6d7266a1a8d","./src/engine/gtao.js":"./src/engine/gtao.js?v=73fd499fe38d","./src/engine/hdr.js":"./src/engine/hdr.js?v=613e39d4695d","./src/engine/math.js":"./src/engine/math.js?v=e939e4993489","./src/engine/river-dye.js":"./src/engine/river-dye.js?v=8c895d86ee69","./src/engine/route-overlay.js":"./src/engine/route-overlay.js?v=5a204a0b8b11","./src/engine/scene.js":"./src/engine/scene.js?v=77a6e0ab430e","./src/engine/sea.js":"./src/engine/sea.js?v=6a3e23261ba4","./src/engine/sectors.js":"./src/engine/sectors.js?v=3d64af448231","./src/engine/shadows.js":"./src/engine/shadows.js?v=55d3285b5234","./src/engine/sky.js":"./src/engine/sky.js?v=d71f3825571f","./src/engine/surface-bvh.js":"./src/engine/surface-bvh.js?v=0b81b82ae483","./src/engine/water.js":"./src/engine/water.js?v=150320feb223","./src/geo.js":"./src/geo.js?v=766bec76ffc4","./src/main.js":"./src/main.js?v=ab6cd7fc3af3","./src/performance.js":"./src/performance.js?v=2d3f1bfea3d7","./src/services.js":"./src/services.js?v=1203b1261783","./src/shaders.js":"./src/shaders.js?v=1d713719ea5b","./src/state.js":"./src/state.js?v=f38549b31a4c","./src/tile-cache.js":"./src/tile-cache.js?v=eea7cb518f17","./src/ui/canvas.js":"./src/ui/canvas.js?v=0ccf92702de4","./src/ui/format.js":"./src/ui/format.js?v=a11d6b789932","./src/ui/importer.js":"./src/ui/importer.js?v=267ff9cee732","./src/ui/panel.js":"./src/ui/panel.js?v=3cf81915324e","./src/ui/profile.js":"./src/ui/profile.js?v=ae60f9f5ff6e","./src/ui/ride-form.js":"./src/ui/ride-form.js?v=8a793fe8109d","./src/ui/ride.js":"./src/ui/ride.js?v=69452f67b54f","./src/ui/sky.js":"./src/ui/sky.js?v=5b38472691c9","./src/ui/terrain.js":"./src/ui/terrain.js?v=96ad1fe5b4d6","./src/ui/viewer.js":"./src/ui/viewer.js?v=d1dd75a24c2e","./src/world/atlases.js":"./src/world/atlases.js?v=ddf90dc8afb7","./src/world/banks.js":"./src/world/banks.js?v=3454a97ab6d4","./src/world/bends.js":"./src/world/bends.js?v=6c8828bad2e2","./src/world/bridges.js":"./src/world/bridges.js?v=ac15f2d2c272","./src/world/contour.js":"./src/world/contour.js?v=5c6fdee46e0a","./src/world/deck-grades.js":"./src/world/deck-grades.js?v=cbac17ee238f","./src/world/farm.js":"./src/world/farm.js?v=9d76634f2465","./src/world/footprint.js":"./src/world/footprint.js?v=f094f70f27e8","./src/world/gpx.js":"./src/world/gpx.js?v=7013f41d7774","./src/world/hydrology.js":"./src/world/hydrology.js?v=a7f46e115b3c","./src/world/land.js":"./src/world/land.js?v=d62cf27e2c86","./src/world/occlusion.js":"./src/world/occlusion.js?v=f3596631c524","./src/world/ride.js":"./src/world/ride.js?v=4dd29b10129f","./src/world/road-axes.js":"./src/world/road-axes.js?v=2fb36c76bb1d","./src/world/road-mesh.js":"./src/world/road-mesh.js?v=33d7cbc53edd","./src/world/road-profiles.js":"./src/world/road-profiles.js?v=386e16e44e22","./src/world/road-sampler.js":"./src/world/road-sampler.js?v=b2db7dbcf477","./src/world/roads.js":"./src/world/roads.js?v=c365ca6cb271","./src/world/routing.js":"./src/world/routing.js?v=bb06cabd27b2","./src/world/scenery.js":"./src/world/scenery.js?v=739e30da46b9","./src/world/shoals.js":"./src/world/shoals.js?v=90eee2d5a2b9","./src/world/shore-grid.js":"./src/world/shore-grid.js?v=5d38871a17ae","./src/world/shore-vectors.js":"./src/world/shore-vectors.js?v=9bf1314198ac","./src/world/shoulders.js":"./src/world/shoulders.js?v=260ca6a9b1a1","./src/world/terrain-tiles.js":"./src/world/terrain-tiles.js?v=85e32d1b9d6f","./src/world/town.js":"./src/world/town.js?v=7fb6f771479e","./src/world/tracks.js":"./src/world/tracks.js?v=7e56e60658a1","./src/world/urban.js":"./src/world/urban.js?v=86d02726e1c2","./src/world/vegetation.js":"./src/world/vegetation.js?v=aec04e167007"}}</script>
   <script>
     // Ouvrir le sélecteur dès le clic, même si le moteur 3D est encore en chargement.
     const picker = document.getElementById('file')

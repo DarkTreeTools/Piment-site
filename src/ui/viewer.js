@@ -1,67 +1,157 @@
 import { state } from '../state.js'
+import { pickSurface } from '../engine/surface-bvh.js'
+import { updateSectors } from '../engine/sectors.js'
+import { contour } from '../world/contour.js'
+import { bankField, updateBank } from '../engine/bank.js'
+import { updateClouds } from '../engine/clouds.js'
 import { T, V, PI, cos, sin, tau } from '../engine/math.js'
-import { roadScene, renderRoad } from '../engine/route-overlay.js'
+import { updateHorizons } from '../engine/gtao.js'
+import { createRenderer } from '../engine/hdr.js'
+import { updateRoad } from '../engine/route-overlay.js'
 import { shadows, world } from '../config.js'
 import { installMapShadows, alignMapShadows } from '../engine/shadows.js'
 import { protectCamera } from '../engine/camera.js'
 import { atmosphere } from '../engine/atmosphere.js'
 
-import { sun, waveTime, mapLights, reliefRatio, configureCanvas, setReliefRatio } from '../engine/context.js'
+import {
+  aoEnabled,
+  sun,
+  waveTime,
+  waterWind,
+  mapLights,
+  reliefRatio,
+  configureCanvas,
+  setReliefRatio,
+} from '../engine/context.js'
 import { createCanvas } from './canvas.js'
 configureCanvas(createCanvas)
 const $ = id => document.getElementById(id)
 const M = $('map')
 state.S = new T.Scene()
 state.C = new T.PerspectiveCamera(12, 1, 0.02, 500)
-state.R = new T.WebGLRenderer({ antialias: true, alpha: true })
+state.R = createRenderer()
 state.R.shadowMap.enabled = true
 state.R.shadowMap.autoUpdate = false
-state.R.shadowMap.type = T.PCFShadowMap
+// Le filtre PCSS lit les profondeurs brutes de chaque cascade.
+state.R.shadowMap.type = T.BasicShadowMap
 M.append(state.R.domElement)
 state.R.setPixelRatio(Math.min(devicePixelRatio, 2))
 
 state.S.add(new T.HemisphereLight(0xffffff, 0xb5caba, 1.8))
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
-// Trace streamlines in map coordinates once, then move the dashes on the GPU.
-// Smooth a longitudinal potential inside each broad channel. Only wet
-// neighbours exchange values, so islands and banks are insulating boundaries.
-let lastRendered = 0
-function setWaterTime() {
-  lastRendered = performance.now()
-  if (waterPaused) return
-  waveTime.value = reduceMotion.matches ? 0 : lastRendered * 0.001
+const fpsToggle = $('fpsToggle'),
+  meter = $('fpsMeter')
+let fpsTimer,
+  fpsStart,
+  frames = 0,
+  lastStamp
+function resetMeter() {
+  clearInterval(fpsTimer)
+  frames = 0
+  lastStamp = null
+  meter.textContent = '— FPS'
+  if (meter.hidden || document.hidden) return
+  fpsStart = performance.now()
+  fpsTimer = setInterval(() => {
+    const now = performance.now()
+    meter.textContent = Math.round((1000 * frames) / (now - fpsStart)) + ' FPS'
+    frames = 0
+    fpsStart = now
+  }, 1000)
 }
-let waterFrame = null
-let waterPaused = false
-
-export function setWaterPaused(paused) {
-  waterPaused = paused
-  if (paused) {
-    if (waterFrame !== null) cancelAnimationFrame(waterFrame)
-    waterFrame = null
-  } else {
-    scheduleWater()
-  }
+fpsToggle.onclick = () => {
+  meter.hidden = !meter.hidden
+  fpsToggle.setAttribute('aria-pressed', String(!meter.hidden))
+  fpsToggle.textContent = meter.hidden ? 'Afficher les FPS' : 'Masquer les FPS'
+  resetMeter()
 }
-
-function scheduleWater() {
-  if (!waterPaused && waterFrame === null && !document.hidden && !reduceMotion.matches && state.detailSpec?.land?.ink)
-    waterFrame = requestAnimationFrame(animateWater)
-}
-function animateWater() {
-  waterFrame = null
-  if (waterPaused) return
-  scheduleWater()
-  if (document.hidden || reduceMotion.matches || frame || drag || performance.now() - lastRendered < 70)
-    return
-  if (!state.detailSpec?.land?.ink) return
-  setWaterTime()
-
+document.addEventListener('visibilitychange', resetMeter)
+function renderMap() {
+  state.detailSpec?.land?.ink?.userData.dye?.update(waveTime.value)
   state.R.render(state.S, state.C)
-  state.R.autoClear = false
-  state.R.render(roadScene, state.C)
-  state.R.autoClear = true
+  if (meter.hidden || document.hidden) return
+  const stamp = document.timeline.currentTime
+  if (stamp !== lastStamp) frames++
+  lastStamp = stamp
 }
+const motion = $('cloudMotion'),
+  toggle = $('cloudToggle'),
+  wind = $('windSpeed')
+let enabled = !reduceMotion.matches
+let windTime = 0,
+  lastTick = 0,
+  lastRendered = 0,
+  ambientFrame = 0
+function movingClouds() {
+  return enabled && +wind.value > 0 && +$('cloudAmount').value > 0 && state.detailSpec?.land?.frame?.tracks
+}
+function refreshMotion() {
+  toggle.textContent = enabled ? 'Mettre en pause' : 'Reprendre'
+  toggle.setAttribute('aria-pressed', String(enabled))
+  $('windValue').textContent = wind.value.replace('.', ',') + '×'
+  lastTick = performance.now()
+  scheduleAmbient()
+}
+toggle.onclick = () => {
+  enabled = !enabled
+  refreshMotion()
+}
+wind.oninput = refreshMotion
+$('shadowStrength').oninput = () => {
+  $('shadowValue').textContent = $('shadowStrength').value + ' %'
+  queueDraw()
+}
+$('highShadowStrength').oninput = () => {
+  $('highShadowValue').textContent = $('highShadowStrength').value + ' %'
+  queueDraw()
+}
+reduceMotion.addEventListener('change', () => {
+  enabled = !reduceMotion.matches
+  refreshMotion()
+})
+function updateTime() {
+  const now = performance.now()
+  if (lastTick && !document.hidden) {
+    const dt = Math.min(250, now - lastTick) * 0.001 * Number(wind.value)
+    if (movingClouds()) windTime += dt
+    if (!reduceMotion.matches) {
+      waterWind.value.x += .038 * dt
+      waterWind.value.y -= .016 * dt
+    }
+  }
+  lastTick = lastRendered = now
+  waveTime.value = reduceMotion.matches ? 0 : now * 0.001
+}
+function scheduleAmbient() {
+  if (
+    !ambientFrame &&
+    !document.hidden &&
+    (movingClouds() || (!reduceMotion.matches && state.detailSpec?.land?.ink))
+  )
+    ambientFrame = requestAnimationFrame(animateAmbient)
+}
+function refreshClouds() {
+  updateClouds(
+    state.R,
+    state.C,
+    state.S.userData.airSun.value,
+    +$('cloudAmount').value / 100,
+    state.detailSpec?.land,
+    windTime,
+    +$('shadowStrength').value / 100,
+    +$('highShadowStrength').value / 100,
+  )
+}
+// Une seule boucle pour l'eau et les nuages. La navigation garde sa cadence normale.
+function animateAmbient() {
+  ambientFrame = 0
+  scheduleAmbient()
+  if (!ambientFrame || frame || drag || performance.now() - lastRendered < 65) return
+  updateTime()
+  if (movingClouds()) refreshClouds()
+  renderMap()
+}
+refreshMotion()
 
 // Periodic wave slopes and a broken crest mask, shared by every route.
 function add(g, c, p) {
@@ -81,9 +171,10 @@ state.angle = -0.28
 state.zoom = 1
 state.detailSpec = null
 
-state.reliefChoice = 4
+state.reliefChoice = 2
 
 function setRelief(value) {
+  pendingZoom = null
   if (![1, 2, 4].includes(value)) value = 4
   state.reliefChoice = value
   const land = state.detailSpec?.land
@@ -103,6 +194,71 @@ function setRelief(value) {
     b.setAttribute('aria-pressed', String(+b.dataset.height === value))
   state.R.shadowMap.needsUpdate = true
 }
+const aoToggle = $('aoToggle')
+const hydroToggle = $('hydroToggle')
+const hydroDebug = state.S.userData.hydroDebug = { value: false }
+hydroToggle.onclick = () => {
+  hydroDebug.value = !hydroDebug.value
+  hydroToggle.setAttribute('aria-pressed', String(hydroDebug.value))
+  hydroToggle.textContent = hydroDebug.value ? '🟢 Rivière · 🔴 Lac' : 'Hydro · diagnostic'
+  draw()
+}
+const guides = $('fadeGuides')
+let guideCache
+guides.ontoggle = guides.oninput = () => draw()
+function drawGuides(land, project) {
+  const margin = +$('clearRadius').value
+  const width = Math.min(60 - margin, +$('fadeWidth').value)
+  const key = margin + '/' + width
+  if (guideCache?.land !== land || guideCache.key !== key) {
+    $('clearValue').textContent = margin + ' %'
+    $('fadeValue').textContent = width + ' %'
+    const selected = land.frame.selected
+    $('fadeTotal').textContent =
+      'Bleu à ' + (margin + width) + ' % · ' + (selected ? 'Paysage à 60 %' : 'Terrain local')
+    $('fadeTotal').title = selected
+      ? selected.size + ' emplacements de tuiles pour le relief et la carte vectorielle'
+      : ''
+    const lines = [margin, margin + width].map(percent =>
+      contour(state.modelTracks, land, world.span, percent, bankField.value?.image),
+    )
+    guideCache = { land, key, lines }
+  }
+  pen.save()
+  guideCache.lines.forEach((loops, i) => {
+    for (const loop of loops) {
+      let dashed
+      pen.beginPath()
+      const stroke = () => {
+        pen.lineWidth = 4
+        pen.strokeStyle = '#ffffffbc'
+        pen.stroke()
+        pen.lineWidth = 2
+        pen.strokeStyle = i ? '#005bff' : '#ed0020'
+        pen.stroke()
+      }
+      for (let j = 1; j < loop.length; j++) {
+        const outside = loop[j].outside || loop[j - 1].outside
+        if (outside !== dashed) {
+          if (j > 1) stroke()
+          dashed = outside
+          pen.setLineDash(dashed ? [6, 6] : [])
+          pen.beginPath()
+          pen.moveTo(...project(loop[j - 1]))
+        }
+        pen.lineTo(...project(loop[j]))
+      }
+      stroke()
+    }
+  })
+  pen.restore()
+}
+aoToggle.onclick = () => {
+  aoEnabled.value = !aoEnabled.value
+  aoToggle.setAttribute('aria-pressed', String(aoEnabled.value))
+  aoToggle.textContent = aoEnabled.value ? 'AO ON' : 'AO OFF'
+  draw()
+}
 $('reliefChoices').onclick = e => {
   if (e.target.dataset.height) {
     setRelief(+e.target.dataset.height)
@@ -110,8 +266,12 @@ $('reliefChoices').onclick = e => {
   }
 }
 function setRoadScale(unit, land, valid, lo, vertical) {
+  pendingZoom = null
+  projectedPoints.length = 0
+  guideCache = null
   if (state.detailSpec?.land !== land) state.detailSpec?.land?.ink?.dispose()
   state.detailSpec = { unit, land, valid, lo, vertical }
+  if (land?.defaultRelief) state.reliefChoice = land.defaultRelief
   setReliefRatio(1)
   if (land) setRelief(state.reliefChoice)
 }
@@ -127,7 +287,6 @@ for (const resolution of shadows.cascades) {
   light.castShadow = true
   light.shadow.mapSize.set(resolution, resolution)
   light.shadow.autoUpdate = false
-  light.shadow.bias = -0.00002
   mapLights.push(light)
   state.S.add(light)
 }
@@ -137,7 +296,6 @@ const overlay = document.createElement('canvas'),
 overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none'
 state.R.shadowMap.enabled = true
 state.R.shadowMap.autoUpdate = false
-state.R.shadowMap.type = T.PCFShadowMap
 M.append(overlay)
 state.target = new V()
 const initialPitch = Math.atan2(21, 25)
@@ -145,13 +303,21 @@ state.pitch = initialPitch
 state.tracks = []
 let drag = null
 let frame = 0
-let screenPaths = []
+const screenPaths = [],
+  projectedPoints = []
 state.activePoint = null
-// Resample by horizontal distance so pauses and dense GPX clusters have equal weight.
+// La caméra ne change pas le segment le plus proche. Relire ses hauteurs
+// pour suivre les ajustements de tablier quand le relief change.
+const nearestSegments = new WeakMap()
 function mapPoint(p) {
   if (!p || !state.custom) return p
+  const hit = nearestSegments.get(p)
+  if (hit && hit.tracks === state.modelTracks && hit.x === p.x && hit.z === p.z)
+    return hit.a.clone().lerp(hit.b, hit.t)
   let best = Infinity,
-    out = p
+    start,
+    end,
+    fraction
   for (let path of state.modelTracks)
     for (let i = 1; i < path.length; i++) {
       const a = path[i - 1],
@@ -162,14 +328,20 @@ function mapPoint(p) {
       const r = (a.x + t * x - p.x) ** 2 + (a.z + t * z - p.z) ** 2
       if (r < best) {
         best = r
-        out = a.clone().lerp(b, t)
+        start = a
+        end = b
+        fraction = t
       }
     }
-  return out
+  if (!start) return p
+  nearestSegments.set(p, { tracks: state.modelTracks, x: p.x, z: p.z, a: start, b: end, t: fraction })
+  return start.clone().lerp(end, fraction)
 }
 
 state.modelTracks = state.tracks
+let pendingZoom = null
 function resetView() {
+  pendingZoom = null
   state.target.set(0, state.custom ? 1 : 0, 0)
   state.pitch = initialPitch
   state.angle = state.custom ? 0 : -0.28
@@ -180,8 +352,12 @@ function resetView() {
 
 function queueDraw() {
   if (!frame)
-    frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(time => {
       frame = 0
+      if (pendingZoom) {
+        advanceZoom(time)
+        if (pendingZoom) queueDraw()
+      }
       draw()
     })
 }
@@ -266,9 +442,12 @@ exportButton.onclick = () => {
     setTimeout(() => URL.revokeObjectURL(link.href), 30000)
   })
 }
+function fieldOfView(zoom) {
+  return 10 + 14 * (1 - Math.pow(Math.max(zoom, 1), -0.57))
+}
 function draw() {
-  scheduleWater()
-  setWaterTime()
+  scheduleAmbient()
+  updateTime()
   let w = M.clientWidth,
     h = M.clientHeight,
     f = roadBase() / state.zoom
@@ -283,8 +462,14 @@ function draw() {
   state.C.left = -f / 2
   state.C.right = f / 2
   state.C.aspect = w / h
-  state.C.fov = 10 + 14 * (1 - Math.pow(Math.max(state.zoom, 1), -0.57))
+  state.C.fov = fieldOfView(state.zoom)
 
+  aoToggle.hidden = !state.detailSpec?.land
+  hydroToggle.hidden = aoToggle.hidden
+  motion.hidden = guides.hidden = aoToggle.hidden
+  const margin = +$('clearRadius').value
+  $('fadeWidth').max = Math.min(20, 60 - margin)
+  updateBank(state.detailSpec?.land, margin, +$('fadeWidth').value)
   $('reliefChoices').hidden = !state.detailSpec?.land
   let distance = f / (2 * state.C.aspect * Math.tan((state.C.fov * PI) / 360))
   state.C.far = distance + 75
@@ -302,45 +487,64 @@ function draw() {
   marker.visible = false
   protectCamera()
   alignMapShadows(focusHeight, f)
-  atmosphere(state.S)
-  state.R.render(state.S, state.C)
+  atmosphere(state.S, focusHeight)
   if (!state.custom) {
+    renderMap()
     pen.clearRect(0, 0, w, h)
     for (const id of ['start', 'peak']) $(id).style.visibility = 'hidden'
     return
   }
+  state.C.updateMatrixWorld()
+  refreshClouds()
+  updateSectors(state.detailSpec?.land, state.C, state.R.shadowMap.needsUpdate)
   const proj = new T.Matrix4().multiplyMatrices(state.C.projectionMatrix, state.C.matrixWorldInverse),
     v = new V()
-  function project(p) {
+  function projectIntoView(p) {
     v.set(p.x, p.y * reliefRatio, p.z).applyMatrix4(proj)
-    return [((v.x + 1) * w) / 2, ((1 - v.y) * h) / 2]
+    v.x = ((v.x + 1) * w) / 2
+    v.y = ((1 - v.y) * h) / 2
+    return v
+  }
+  function project(p) {
+    projectIntoView(p)
+    return [v.x, v.y]
   }
   pen.clearRect(0, 0, w, h)
   pen.lineJoin = 'round'
   pen.lineCap = 'round'
   pen.beginPath()
-  screenPaths = []
+  screenPaths.length = 0
+  let used = 0
   for (let track of state.modelTracks) {
     let arr = [],
       px,
       py
     for (let j = 0; j < track.length; j++) {
       let p = track[j],
-        [x, y] = project(p)
+        { x, y } = projectIntoView(p)
       if (v.z < -1 || v.z > 1) {
         if (arr.length > 1) screenPaths.push(arr)
-        arr = []
+        if (arr.length) arr = []
         px = py = undefined
         continue
       }
       if (j && j < track.length - 1 && (x - px) ** 2 + (y - py) ** 2 < 0.2) continue
-      arr.push({ x, y, p, z: v.z })
+      const point = (projectedPoints[used++] ??= {})
+      point.x = x
+      point.y = y
+      point.p = p
+      point.z = v.z
+      point.split = 0
+      arr.push(point)
       px = x
       py = y
     }
     if (arr.length > 1) screenPaths.push(arr)
   }
-  renderRoad(w, h, f, screenPaths)
+  updateRoad(w, h, f, screenPaths)
+  if (guides.open && !guides.hidden) drawGuides(state.detailSpec.land, project)
+  updateHorizons(state.R, state.S, state.C, state.detailSpec?.land)
+  renderMap()
   let [mx, my] = project(mapPoint(state.activePoint || state.pts[0]))
   if (v.z >= -1 && v.z <= 1) {
     pen.beginPath()
@@ -373,7 +577,7 @@ function shift(dx, dy) {
   delta.y /= reliefRatio
   state.target.add(delta)
 }
-function magnify(factor, x = 0, y = 0) {
+function zoomFocus(x, y) {
   let ray = new T.Raycaster(),
     surfaces = []
 
@@ -383,19 +587,53 @@ function magnify(factor, x = 0, y = 0) {
   ray.setFromCamera(new T.Vector2((2 * x) / M.clientWidth, (-2 * y) / M.clientHeight), state.C)
   let focus = anchor(x + M.clientWidth / 2, y + M.clientHeight / 2, 12)
   if (!focus) {
-    focus = ray.intersectObjects(surfaces, false)[0]?.point
+    focus = pickSurface(ray, surfaces)
     if (focus) focus.y /= reliefRatio
   }
-  let old = state.zoom
-  state.zoom = Math.max(
-    0.5,
-    Math.min(Math.max(2, roadBase() / (state.detailSpec.unit * 12)), state.zoom * factor),
-  )
-  if (focus) {
-    state.target.copy(focus)
-    shift((-x * old) / state.zoom, (-y * old) / state.zoom)
-  } else shift(x * (1 - old / state.zoom), y * (1 - old / state.zoom))
+  return focus
+}
+function limitZoom(value) {
+  return Math.max(0.5, Math.min(Math.max(2, roadBase() / (state.detailSpec.unit * 12)), value))
+}
+function magnify(factor) {
+  pendingZoom = null
+  const focus = zoomFocus(0, 0)
+  state.zoom = limitZoom(state.zoom * factor)
+  if (focus) state.target.copy(focus)
   draw()
+}
+function advanceZoom(time) {
+  const motion = pendingZoom
+  const old = state.zoom
+  const remaining = Math.log(motion.goal / old)
+  if (!remaining) {
+    pendingZoom = null
+    return
+  }
+  const dt = motion.time == null ? 16 : Math.max(1, time - motion.time)
+  motion.time = time
+  const tail = Math.exp(-dt / 60)
+  const done = reduceMotion.matches || Math.abs(remaining * tail) < 0.0003
+  const next = done ? motion.goal : old * Math.exp(remaining * (1 - tail))
+  const { x, y } = motion
+  if (motion.focus === undefined) motion.focus = zoomFocus(x, y) ?? null
+  const focus = motion.focus
+  if (focus) {
+    // Conserver la projection du point visé pendant le changement de focale.
+    const back = new V().setFromMatrixColumn(state.C.matrixWorld, 2)
+    const offset = state.target.clone().sub(focus)
+    offset.y *= reliefRatio
+    const depth = offset.dot(back)
+    const distance = zoom =>
+      roadBase() / (2 * zoom * state.C.aspect * Math.tan((fieldOfView(zoom) * PI) / 360))
+    const nextDepth = done ? 0 : depth * tail
+    const ratio = ((old / next) * (1 + nextDepth / distance(next))) / (1 + depth / distance(old))
+    offset.addScaledVector(back, -depth).multiplyScalar(ratio).addScaledVector(back, nextDepth)
+    offset.y /= reliefRatio
+    state.target.copy(focus).add(offset)
+  } else shift(x * (1 - old / next), y * (1 - old / next))
+  state.zoom = next
+  if (done) pendingZoom = null
 }
 function anchor(x, y, radius) {
   let best = radius * radius,
@@ -420,15 +658,25 @@ M.addEventListener(
   e => {
     e.preventDefault()
     let box = M.getBoundingClientRect()
-    const delta = Math.max(-320, Math.min(320, e.deltaY * (e.deltaMode ? 16 : 1)))
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.height : 1
+    const delta = Math.max(-320, Math.min(320, e.deltaY * unit))
+    if (!delta) return
     const x = e.clientX - box.left - box.width / 2,
       y = e.clientY - box.top - box.height / 2
-    magnify(Math.exp(-delta * 0.0022), x, y)
+    if (!pendingZoom || (pendingZoom.goal - state.zoom) * delta > 0) {
+      pendingZoom = { goal: state.zoom, x, y }
+    }
+    if (pendingZoom.x !== x || pendingZoom.y !== y) {
+      Object.assign(pendingZoom, { x, y, focus: undefined })
+    }
+    pendingZoom.goal = limitZoom(pendingZoom.goal * Math.exp(-delta * 0.0022))
+    queueDraw()
   },
   { passive: false },
 )
 M.onpointerdown = e => {
   if (e.button > 1 || drag) return
+  pendingZoom = null
   e.preventDefault()
   drag = { x: e.clientX, y: e.clientY, id: e.pointerId, pan: e.button === 1 || e.shiftKey }
   M.setPointerCapture(e.pointerId)
@@ -458,6 +706,7 @@ M.onpointerup =
     }
 M.onauxclick = e => e.preventDefault()
 M.ondblclick = e => {
+  pendingZoom = null
   let b = M.getBoundingClientRect(),
     p = anchor(e.clientX - b.left, e.clientY - b.top, 28)
   if (p) {
@@ -479,6 +728,7 @@ function showExit() {
   exitTimer = setTimeout(() => expandBtn.classList.remove('showExit'), 1550)
 }
 function immersive(on) {
+  pendingZoom = null
   document.body.classList.toggle('immersive', on)
   expandBtn.title = on ? 'Quitter le plein écran (Échap)' : 'Plein écran'
   expandBtn.setAttribute('aria-label', expandBtn.title)
@@ -525,16 +775,24 @@ M.addEventListener('pointerdown', e => {
 for (let type of ['pointerdown', 'pointermove', 'pointerup', 'dblclick', 'wheel'])
   expandBtn.addEventListener(type, e => e.stopPropagation())
 
-document.addEventListener('visibilitychange', scheduleWater)
-reduceMotion.addEventListener('change', scheduleWater)
+document.addEventListener('visibilitychange', () => {
+  cancelAnimationFrame(ambientFrame)
+  ambientFrame = 0
+  lastTick = performance.now()
+  scheduleAmbient()
+})
 reduceMotion.addEventListener('change', queueDraw)
-window.onresize = draw
+window.onresize = () => {
+  pendingZoom = null
+  draw()
+}
 setRoadScale(world.span / 24600, null, true, 0, 1 / 60)
 draw()
 
 // Profile handlers are installed by loadRide once a GPX is loaded.
 const svg = $('area').ownerSVGElement
 svg.onclick = e => {
+  pendingZoom = null
   svg.onpointermove?.(e)
   if (state.activePoint) {
     state.target.copy(mapPoint(state.activePoint))
