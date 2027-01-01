@@ -62,6 +62,8 @@ export function buildRoadSampler({
   const arcBins = new Map(),
     arcs = []
   const nominal = halfWidth * symbolScale
+  // fitOuterArc probes query() during construction, including dense buckets.
+  const influence2 = Math.max((1.85 * halfWidth) ** 2, radius * radius * 1.6)
   function fitOuterArc(turn) {
     const { p, x: ux, z: uz, angle } = turn
     const span = Math.min(1.57, angle + 0.21),
@@ -145,7 +147,6 @@ export function buildRoadSampler({
   function smoothArc(t) {
     return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t)
   }
-  const influence2 = Math.max((1.85 * halfWidth) ** 2, radius * radius * 1.6)
   function query(x, z, level) {
     let weight = 0,
       total = 0

@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { roadReach } from '../src/world/bends.js'
+import { buildRoadSampler } from '../src/world/road-sampler.js'
 import { roadRuns, roadSearchLimit, distanceSquared, runSize } from '../src/world/road-runs.js'
 
 test('short road buckets stay linear and empty searches cannot exclude candidates', () => {
@@ -51,4 +52,22 @@ test('dense winding roads retain the nearest segment, junctions and all blending
     assert.equal(retained,best)
   }
   assert.ok(skipped>10000)
+})
+
+test('an apex in a dense bucket can probe the road during sampler construction', () => {
+  // 64 segments activate the fast path before the sampler has been returned.
+  const segments = Array.from({length:80}, (_, i) => {
+    const v = j => ({x:j/1000, z:0, s:j/1000, y:2, roadScale:1})
+    return {a:v(i), b:v(i+1), vx:.001, vz:0, l:.001, branch:1}
+  })
+  const sampler = buildRoadSampler({
+    network:{unit:.001}, halfWidth:.01, edge:.014, symbolScale:1,
+    margin:.004, radius:.02, cellDiagonal:.003,
+    bins:[new Map([[0,segments]]),new Map()], bucketSize:1,
+    bucketKey:(x,z)=>x+100*z,
+    turns:[{p:segments[40].a, x:0, z:1, angle:.5}],
+  })
+  const result = sampler(.04,.002,0)
+  assert.ok(Math.abs(result.r-.002)<1e-8)
+  assert.equal(result.y,2)
 })
