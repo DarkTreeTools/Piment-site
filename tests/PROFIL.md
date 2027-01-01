@@ -11,6 +11,21 @@ node tests/profile-stats.mjs ../resultats/Trace
 
 Le contrôle des nuages compare successivement le mode classique et le mode unifié à la v0.40 sur une scène synthétique. Chaque exécution utilise un profil vierge.
 
+## Avant une publication
+
+En plus du contrôle des nuages, rejouer les parcours de référence avec leurs tuiles réelles. Utiliser un dossier de sortie distinct par parcours.
+
+```sh
+node --test tests/*.test.mjs
+node tests/reference-route.cjs ../v040 "../parcours.gpx" ../tiles ../resultats/Import
+```
+
+Le cache contient les réponses brutes d’OpenFreeMap et de Mapzen, y compris le catalogue OpenFreeMap. Chaque fichier porte le SHA-256 hexadécimal de son URL complète. Le test fonctionne hors ligne et signale toute tuile absente. Il ouvre le GPX via le sélecteur de fichiers et laisse le moteur construire lui-même le réseau routier. Il bloque le recalage et les sources complémentaires. Garder le GPX, les tuiles et les captures hors du dépôt.
+
+Choisir un trajet avec des routes, des rivières et du sol visible près du départ. Vérifier les compteurs de géométrie, les modèles instanciés, la couverture nuageuse, les caméras et le retour au niveau proche après dézoom. Comparer aussi visuellement les PNG de référence et de la version candidate aux mêmes positions. Vérifier la continuité des berges, les ponts et chaussées, les nuages et les ombres. Le mode maillage colore en jaune la subdivision des cellules régulières. Les découpes fines des routes et des berges restent à leur résolution propre.
+
+## Profilage des performances
+
 Le banc de parcours utilise la forme GPX directement, sans recalage. Vérifier les champs bundled (relief embarqué), estimated (relief estimé) et ink (champ de sédiments). Les poses sont spécifiques au GPX et au format du canevas. La cible part du quart de la liste de points du modèle, puis revient au centre entre 8× et 0,5×.
 
 Le serveur virtuel expose limitZoom et neutralise les demandes de dessin concurrentes dans viewer.js pendant le rejeu. Seule l’horloge des secteurs avance par pas fixes de 33,33 ms. Les animations ambiantes et les chronomètres restent en temps réel. Les fichiers de production restent intacts. Le mode Continu du panneau H est actif, avec un dessin par requestAnimationFrame. La cadence inclut la synchronisation du navigateur. Elle ne mesure pas la capacité maximale sans limite de rafraîchissement.
