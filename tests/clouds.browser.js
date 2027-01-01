@@ -65,7 +65,8 @@ export async function cloudRegression() {
   check(land.frame.tracks?.length, 'No cloud contour')
   check($('cloudToggle').getAttribute('aria-pressed') === 'false', 'Set reduced motion')
   const panel = $('terrainProfiler')?.shadowRoot
-  const unified = new URLSearchParams(location.search).get('terrain') === 'unified'
+  const unified = !!land.featureMask?.select
+  if (!new URLSearchParams(location.search).has('terrain') && panel) check(unified, 'Default quadtree inactive')
   let farWater
   if (unified) {
     check(land.featureMask?.select && land.ink, 'Missing unified river surface')

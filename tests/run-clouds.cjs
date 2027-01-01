@@ -33,7 +33,7 @@ async function run(root, mode) {
         console.error(m.text()); errors.push(m.text())
       }
     })
-    await page.goto(origin+'/index.html?test'+(mode==='unified'?'&terrain=unified':''))
+    await page.goto(origin+'/index.html?test'+(mode==='classic'?'&terrain=legacy':''))
     await page.waitForFunction(()=>window.piment?.state.R)
     const gpu = await page.evaluate(()=>{
       const gl=piment.state.R.getContext(), ext=gl.getExtension('WEBGL_debug_renderer_info')

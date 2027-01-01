@@ -1316,7 +1316,7 @@ async function buildLand(
   bakeContacts()
   contactsDone()
   const sectorsDone = timing.begin('Découpage spatial du terrain et de l’eau')
-  const mode = new URLSearchParams(location.search).get('terrain')
+  const mode = new URLSearchParams(location.search).get('terrain') || 'unified'
   const morph = ['morph','sdf','unified'].includes(mode) ? createMorphBatch(scene, hd) : null
   let featureMask = null
   if (mode === 'unified') {

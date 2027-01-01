@@ -1,6 +1,6 @@
 # Quadtree unifié
 
-Ouvrir `/?terrain=unified` puis importer un GPX. Comparer avec `/?terrain=sdf` pour mesurer le changement de sélection, ou avec `/?terrain=legacy` pour retrouver le maillage complet. H commande les diagnostics.
+Depuis la v0.403, le quadtree est actif par défaut. Importer un GPX avec ou sans `?terrain=unified`. Comparer avec `/?terrain=sdf` pour mesurer le changement de sélection, ou avec `/?terrain=legacy` pour retrouver le maillage complet. H commande les diagnostics.
 
 ## Principe
 
