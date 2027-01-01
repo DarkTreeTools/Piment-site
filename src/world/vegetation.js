@@ -55,8 +55,11 @@ function makeHabitatBlend(mask, width, height, landColors) {
     }
   }
   const marked = terrain.slice()
-  const colors = new Uint8Array(mask.length * 4)
-  const weights = new Uint8Array(mask.length * 4)
+  // Identical sampling in both layers. Share one unit so the terrain
+  // vertex atlas fits alongside the full set of fragment textures.
+  const data = new Uint8Array(mask.length * 8)
+  const colors = data.subarray(0, mask.length * 4)
+  const weights = data.subarray(mask.length * 4)
   const palette = naturalProfiles.map(profile => profile && new T.Color(profile[2]))
   for (const [color, id] of extraColors) palette[id] = new T.Color(color)
   const channels = { 2: 0, 3: 0, 12: 0, 4: 1, 10: 1, 5: 2, 6: 2, 7: 2, 8: 2, 9: 3 }
@@ -79,20 +82,14 @@ function makeHabitatBlend(mask, width, height, landColors) {
     colors[offset + 3] = 255
     if (channels[id] != null) weights[offset + channels[id]] = 255
   }
-  function filtered(data) {
-    const map = new T.DataTexture(data, width, height, T.RGBAFormat)
-    map.magFilter = map.minFilter = T.LinearFilter
-    map.needsUpdate = true
-    return map
-  }
-  const base = filtered(colors),
-    patterns = filtered(weights)
+  const layers = new T.DataArrayTexture(data, width, height, 2)
+  layers.magFilter = layers.minFilter = T.LinearFilter
+  layers.needsUpdate = true
   return {
     marked,
-    base,
-    patterns,
+    layers,
     ms: performance.now() - started,
-    bytes: colors.byteLength + weights.byteLength,
+    bytes: data.byteLength,
   }
 }
 function naturalMaterial(material, mask, width, height, spanX, spanZ, landColors) {
@@ -114,14 +111,13 @@ function naturalMaterial(material, mask, width, height, spanX, spanZ, landColors
         )
       shader.fragmentShader = 'varying vec3 groundPos;\n' + shader.fragmentShader
     }
-    shader.uniforms.habitatColors = { value: blend.base }
-    shader.uniforms.habitatPatterns = { value: blend.patterns }
+    shader.uniforms.habitatLayers = { value: blend.layers }
     shader.uniforms.naturalGrid = { value: new T.Vector2(width, height) }
     const packed = this.userData.featureSoil
     if (!packed) shader.uniforms.naturalMask = { value: texture }
     shader.uniforms.naturalSpan = { value: new T.Vector2(spanX, spanZ) }
     shader.fragmentShader =
-      'uniform sampler2D habitatColors,habitatPatterns;uniform vec2 naturalGrid;uniform vec2 naturalSpan;\n' +
+      'uniform highp sampler2DArray habitatLayers;uniform vec2 naturalGrid;uniform vec2 naturalSpan;\n' +
       (packed ? '' : 'uniform sampler2D naturalMask;\n') +
       replaceShader(
         shader.fragmentShader,
@@ -154,8 +150,8 @@ function naturalMaterial(material, mask, width, height, spanX, spanZ, landColors
         vec2 cell=(habitatUV+edgeShift)*naturalGrid;
         // Flat centers preserve small patches. Keep the transition fixed in world space.
         vec2 blendUV=(floor(cell-.5)+.5+smoothstep(vec2(.21),vec2(.79),fract(cell-.5)))/naturalGrid;
-        vec4 base=texture2D(habitatColors,blendUV);
-        vec4 weights=texture2D(habitatPatterns,blendUV)/max(base.a,.001);
+        vec4 base=texture(habitatLayers,vec3(blendUV,0.));
+        vec4 weights=texture(habitatLayers,vec3(blendUV,1.))/max(base.a,.001);
         tint=vec3(.15,.12,.055)*soilPattern+vec3(.08*(seed-.5));
         if(habitatId>1.5 && base.a>.001){
           diffuseColor.rgb=base.rgb/base.a;
@@ -200,8 +196,7 @@ function naturalMaterial(material, mask, width, height, spanX, spanZ, landColors
   }
   material.addEventListener('dispose', () => {
     texture.dispose()
-    blend.base.dispose()
-    blend.patterns.dispose()
+    blend.layers.dispose()
   })
 }
 
