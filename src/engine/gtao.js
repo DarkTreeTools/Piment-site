@@ -123,7 +123,8 @@ export function updateHorizons(renderer, scene, camera, land) {
   strength.value = 0
   if (!land || !aoEnabled.value) return
   renderer.getDrawingBufferSize(resolution)
-  const scale = Math.min(1, 1800 / Math.max(resolution.x, resolution.y))
+  const limit=land.featureMask?.overview ? 1200 : 1800
+  const scale = Math.min(1, limit / Math.max(resolution.x, resolution.y))
   const w = Math.max(1, Math.round(resolution.x * scale)),
     h = Math.max(1, Math.round(resolution.y * scale))
   view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
@@ -151,6 +152,11 @@ export function updateHorizons(renderer, scene, camera, land) {
     for (const obj of hidden) obj.visible = false
     renderer.shadowMap.enabled = false
     for (const part of land.sectors ?? []) {
+      // The SDF water pass repeats the exact ground indices under overrideMaterial.
+      if (part.visible && part.overview && part.userData.water) {
+        hidden.push(part)
+        part.visible=false
+      }
       if (!part.visible || !part.terrainNormals) continue
       terrain.push(part, part.material)
       part.material = terrainNormals

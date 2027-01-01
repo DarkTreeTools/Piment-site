@@ -158,13 +158,13 @@ export async function cloudRegression() {
       panel.getElementById('close').click()
       capture('restored')
     }
-    // At half resolution the old 1.6x view can remain in the overview.
+    // At half resolution 4x still uses the overview atlas.
     // Enter the adaptive cut first, then exercise its GPU morph.
-    state.zoom = 8
+    state.zoom = 32
     draw()
     state.angle += .65
     state.pitch = .32
-    state.zoom = 4
+    state.zoom = 12
     setRelief(2)
     capture('oblique')
     if (land.morph) {
@@ -204,6 +204,8 @@ export async function cloudRegression() {
       }
       check(land.lod.moving > 0, 'Transition ended before its midpoint')
     }
+    // Keep the cloud contour inside the frame for wind and fade checks.
+    state.zoom = 4
     $('cloudToggle').click()
     now += 200
     capture('wind')

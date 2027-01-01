@@ -1,9 +1,10 @@
 import { importTimings } from '../performance.js'
+import { updateSectors } from '../engine/sectors.js'
 import { state } from '../state.js'
 import { clearIncidents, incidentReporter } from '../diagnostics.js'
 import { loadRide } from './ride.js'
 import { buildLand } from '../world/land.js'
-import { $ } from './viewer.js'
+import { $, draw } from './viewer.js'
 import { parseGPX } from '../world/gpx.js'
 import { automaticBike } from '../world/routing.js'
 
@@ -143,6 +144,18 @@ async function importWithRelief(source, selectedAt) {
     await paintFrame()
     if (importId !== state.importNumber) return
     loadRide(parsed, terrain, true, timing)
+    // compileAsync alone misses HDR variants and the first upload of HD
+    // vertex buffers. Prime the visible sectors behind the loading screen,
+    // at the actual camera pose, then restore the normal cut before paint.
+    if (terrain?.featureMask?.overview) {
+      advance(98, 'Preparing terrain details')
+      await paintFrame()
+      if (importId !== state.importNumber) return
+      updateSectors(terrain,state.C,true,state.R.domElement.height*12)
+      state.R.render(state.S,state.C)
+      draw()
+      timing.mark('Terrain détaillé préparé')
+    }
     timing.mark('Scène complète soumise')
     advance(100, 'Your map is ready')
     await paintFrame()

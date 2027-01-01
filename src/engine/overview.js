@@ -1,17 +1,20 @@
 import { T } from './math.js'
+import { markRange } from './terrain-ranges.js'
 
-// A uniform cut of the root at 32 or 64 cells. Switch the entire surface
-// together so a simplified edge can never meet a clipped bank or road.
+// Keep a common perimeter at each 32-cell patch. Four 16-cell children
+// can replace the interior independently of their neighbours.
 export function overviewMesh(source, side) {
   const { grid, zGrid, inside } = source
   const { cols, rows, mapWidth:w, mapDepth:d } = grid
-  const step = side / 8, nx = Math.ceil((cols-1)/step), nz = Math.ceil((rows-1)/step)
-  const stride = nx+1, count = stride*(nz+1)
+  const step = side / 8
+  const split=side===32, unit=split ? 2 : step
+  const stride=Math.ceil((cols-1)/unit)+1, count=stride*(Math.ceil((rows-1)/unit)+1)
+  const patches=[], fine=[]
   const position = new Float32Array(3*count), indices = [], tiles = []
   const xAt = i => (Math.min(i,cols-1)/(cols-1)-.5)*w
   const zAt = j => (Math.min(j,rows-1)/(rows-1)-.5)*d
-  for (let j=0; j<=nz; j++) for (let i=0; i<=nx; i++) {
-    const x=Math.min(i*step,cols-1), z=Math.min(j*step,rows-1)
+  for (let j=0; j*stride<count; j++) for (let i=0; i<stride; i++) {
+    const x=Math.min(i*unit,cols-1), z=Math.min(j*unit,rows-1)
     const k=3*(j*stride+i)
     position[k]=xAt(x)
     position[k+1]=zGrid[z*cols+x]
@@ -24,15 +27,41 @@ export function overviewMesh(source, side) {
       for (const j of [z,z+h]) for (const i of [x,x+h]) visit(i,j,h)
       return
     }
-    const start=indices.length
+    const start=indices.length, first=fine.length, children=[]
+    const bounds=new T.Box3(), point=new T.Vector3()
     for (let j=z; j<Math.min(z+n,rows-1); j+=step) {
       for (let i=x; i<Math.min(x+n,cols-1); i+=step) {
         if (!inside((xAt(i)+xAt(i+step))/2,(zAt(j)+zAt(j+step))/2)) continue
-        const a=j/step*stride+i/step, c=a+stride
-        indices.push(a,c,a+1,a+1,c,c+1)
+        const a=j/unit*stride+i/unit, dx=Math.min(step/unit,stride-1-i/unit)
+        const dz=Math.min(step/unit,count/stride-1-j/unit)*stride
+        const b=a+dx,c=a+dz,d=c+dx
+        indices.push(a,c,b,b,c,d)
+        if (!split) continue
+        const quadrant=(i-x>=16?1:0)+(j-z>=16?2:0)
+        children[quadrant] ??= [x+(quadrant%2)*16,z+(quadrant>>1)*16,16]
+        if (dx===1 || dz===stride) {
+          fine.push(a,c,b,b,c,d)
+          continue
+        }
+        // Never introduce a midpoint against a partial last cell.
+        const m=a+stride+1
+        function edge(u,v,divide) {
+          if (divide) fine.push(u,(u+v)/2,m,(u+v)/2,v,m)
+          else fine.push(u,v,m)
+        }
+        edge(a,c,i>x)
+        edge(c,d,j+step<z+n && j+step+unit<rows-1)
+        edge(d,b,i+step<x+n && i+step+unit<cols-1)
+        edge(b,a,j>z)
       }
     }
-    if (indices.length>start) tiles.push([x,z])
+    if (indices.length===start) return
+    const tile=[x,z,side]
+    tiles.push(tile)
+    if (!split) return
+    for (let k=first;k<fine.length;k++) bounds.expandByPoint(point.fromArray(position,3*fine[k]))
+    patches.push({tile,children:children.filter(Boolean),bounds,expanded:false,
+      low:new Uint32Array(indices.slice(start)),high:new Uint32Array(fine.slice(first))})
   }
   visit(0,0,2**Math.ceil(Math.log2(Math.max(cols-1,rows-1))))
   const geometry=new T.BufferGeometry()
@@ -40,11 +69,63 @@ export function overviewMesh(source, side) {
   // Soil palette and water bed come from the feature atlas in both passes.
   geometry.setAttribute('color',new T.BufferAttribute(new Uint8Array(3*count).fill(100),3,true))
   geometry.setAttribute('hydro',new T.BufferAttribute(new Uint8Array(3*count),3))
-  geometry.setIndex(indices)
+  geometry.setIndex(split ? fine : indices)
   geometry.computeVertexNormals()
   geometry.computeBoundingBox()
   geometry.computeBoundingSphere()
-  return { geometry, tiles }
+  if (!split) return { geometry, tiles }
+  // Normals always come from the same surface, even when indices change.
+  // Keep a static, complete caster for sunlight, including off-screen hills.
+  const packed=new Uint32Array(fine.length+indices.length)
+  packed.set(indices,fine.length)
+  const shadowStart=fine.length, shadowCount=indices.length
+  const index=new T.BufferAttribute(packed,1).setUsage(T.DynamicDrawUsage)
+  geometry.setIndex(index)
+  let visible=0
+  function bindShadow(mesh) {
+    mesh.onBeforeShadow=()=>geometry.setDrawRange(shadowStart,shadowCount)
+    mesh.onAfterShadow=()=>geometry.setDrawRange(0,visible)
+  }
+  let boundary=0
+  function pack() {
+    let end=0
+    tiles.length=0
+    for (const expanded of [false,true]) {
+      if (expanded) boundary=end
+      for (const p of patches) {
+        if (p.expanded!==expanded || p.hidden) continue
+        const list=expanded ? p.high : p.low
+        index.array.set(list,end)
+        end+=list.length
+        if (expanded) tiles.push(...p.children)
+        else tiles.push(p.tile)
+      }
+    }
+    visible=end
+    geometry.setDrawRange(0,end)
+    markRange(index,0,end)
+  }
+  function update(view,scale,frustum) {
+    let changed=false
+    for (const p of patches) {
+      const {min,max}=p.bounds
+      const depth=-view[14]-view[2]*(view[2]>0?max.x:min.x)
+        -view[6]*(view[6]>0?max.y:min.y)-view[10]*(view[10]>0?max.z:min.z)
+      const expanded=depth<scale/(p.expanded ? 1.35 : 1.6)
+      const hidden=!frustum.intersectsBox(p.bounds)
+      if (expanded===p.expanded && hidden===p.hidden) continue
+      p.hidden=hidden
+      p.expanded=expanded
+      changed=true
+    }
+    if (changed) pack()
+  }
+  function debugLevels(draw) {
+    if (boundary) draw(32,0,boundary)
+    if (geometry.drawRange.count>boundary) draw(16,boundary,geometry.drawRange.count-boundary)
+  }
+  pack()
+  return { geometry, tiles, update, debugLevels, bindShadow }
 }
 
 // Keep every plant transform and tint. A diamond crown replaces the

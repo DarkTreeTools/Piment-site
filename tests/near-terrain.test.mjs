@@ -67,6 +67,26 @@ test('half-cell triangles preserve area, winding, original boundary and shared i
   }
 })
 
+test('duplicate bank vertices split only their shared edge, preserving both soil colours', () => {
+  const hd=ground(1)
+  hd.geometry=hd.geometry.toNonIndexed()
+  const color=hd.geometry.attributes.color
+  color.array.fill(200,9)
+  const close=createNearTerrain(hd), bank=[0,1,2,3,4,5]
+  bank.bank=true
+  close.add(bank)
+  assert.equal(close.finish(),6)
+  const {position:p,color:c,normal:n}=close.mesh.geometry.attributes
+  const mid=[]
+  for (let i=0;i<8;i++) {
+    if (p.getX(i) || p.getZ(i)) continue
+    assert.equal(p.getY(i),.125)
+    assert.ok(n.getY(i)>.97)
+    mid.push(c.array[3*i])
+  }
+  assert.deepEqual(mid,[106,200])
+})
+
 test('quadtree switches once, preserves the shadow mesh and recovers after culling', async () => {
   const hd = ground(4), camera = {}, lod = {}
   const terrain = await createUnifiedTerrain(hd,null,{cols:5,rows:5,mapWidth:4,mapDepth:4},
