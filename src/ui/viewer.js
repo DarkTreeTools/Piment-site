@@ -5,9 +5,10 @@ import { pickSurface } from '../engine/surface-bvh.js'
 import { updateSectors } from '../engine/sectors.js'
 import { contour } from '../world/contour.js'
 import { bankField, updateBank } from '../engine/bank.js'
-import { updateClouds } from '../engine/clouds.js'
+import { releaseResources } from '../engine/scene.js'
+import { updateClouds, releaseCloudBuffers } from '../engine/clouds.js'
 import { T, V, PI, cos, sin, tau } from '../engine/math.js'
-import { updateHorizons, invalidateHorizons } from '../engine/gtao.js'
+import { updateHorizons, invalidateHorizons, releaseHorizons } from '../engine/gtao.js'
 import { createRenderer } from '../engine/hdr.js'
 import { updateRoad } from '../engine/route-overlay.js'
 import { shadows, world } from '../config.js'
@@ -36,6 +37,24 @@ state.R.shadowMap.enabled = true
 state.R.shadowMap.autoUpdate = false
 // Le filtre PCSS lit les profondeurs brutes de chaque cascade.
 state.R.shadowMap.type = T.BasicShadowMap
+// WebGL destroys the old depth maps on loss. Detach the old targets before
+// Three rebuilds its renderer, so it cannot delete them in the next context.
+state.R.domElement.addEventListener('webglcontextlost', () => {
+  for (const light of mapLights) {
+    light.shadow.map?.dispose()
+    light.shadow.map = null
+  }
+  releaseHorizons()
+  releaseResources(state.S)
+  bankField.value?.dispose()
+  releaseCloudBuffers()
+  state.detailSpec?.land?.ink?.dispose()
+})
+state.R.domElement.addEventListener('webglcontextrestored', () => {
+  state.R.shadowMap.needsUpdate = true
+  invalidateHorizons()
+  queueDraw()
+})
 M.append(state.R.domElement)
 state.R.setPixelRatio(Math.min(devicePixelRatio, 2))
 

@@ -268,6 +268,12 @@ function cloudRelief(land) {
   return tex
 }
 let reliefId
+export function releaseCloudBuffers() {
+  lastProjection = ''
+  buffer.dispose()
+  uniforms.foothills.value?.dispose()
+}
+
 export function updateClouds(
   renderer,
   camera,

@@ -12,6 +12,7 @@ async function main() {
   assert.ok(Number.isInteger(repeat) && repeat > 0)
   const terrain = process.argv[4] || 'fallback'
   assert.ok(['fallback', 'dem', 'missing'].includes(terrain))
+  const recover = process.argv.includes('--restore')
   const browser = await chromium.launch({channel:'chrome'})
   try {
     const page = await browser.newPage({viewport:{width:1366,height:768},reducedMotion:'reduce'})
@@ -32,7 +33,8 @@ async function main() {
     let requests = 0
     page.on('pageerror', e => errors.push(String(e)))
     page.on('console', message => {
-      if (/THREE.WebGLProgram: Shader Error|GL_INVALID|context lost/i.test(message.text()))
+      if (/THREE.WebGLProgram: Shader Error|GL_INVALID|WebGL: INVALID_/i.test(message.text()) ||
+          (!recover && /context lost/i.test(message.text())))
         errors.push(message.text())
     })
     await page.context().route('**/*', async route => {
@@ -117,6 +119,7 @@ async function main() {
       assert.ok(Math.abs(result.km-1000)<.01)
       assert.equal(result.profile,steps+3)
       assert.ok(result.unified && !result.lost && !result.error)
+      if (recover) await page.evaluate(require('./context-recovery.cjs'))
       assert.deepEqual(errors,[])
     }
   } finally {

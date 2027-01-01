@@ -108,6 +108,12 @@ const lastView = new T.Matrix4()
 const view = new T.Matrix4()
 let previousLand, previousScale
 
+export function releaseHorizons() {
+  invalidateHorizons()
+  surface.dispose()
+  horizons.dispose()
+}
+
 export function invalidateHorizons() {
   previousLand = undefined
 }

@@ -35,3 +35,5 @@ node tests/long-route.cjs 184000 12 fallback
 - `missing` retire la première tuile, puis permet sa lecture au prochain import. Le test vérifie le passage du relief estimé au relief simulé.
 
 Chaque ligne JSON indique la taille du GPX, la durée jusqu’à la disponibilité des commandes, le pas de grille en mètres, le nombre de géométries et de textures comptées par Three.js et la mémoire JavaScript après collecte. Les requêtes de tuiles sont cumulées. Les nombres de géométries et de textures ne mesurent pas les octets en mémoire vidéo. Les tests vérifient le kilométrage, le profil, le quadtree et les erreurs WebGL. Ils ne mesurent ni le débit des services ni la qualité d’un recalage routier réel.
+
+Pour tester le rétablissement du contexte WebGL après une perte simulée, utiliser `node tests/long-route.cjs 10000 2 fallback --restore`. Le test provoque trois pertes par import dans une page isolée. Il compare les pixels à caméra fixe et vérifie que les cartes d’ombre ont été recréées avant le dessin manuel. Le deuxième import contrôle aussi la libération des ressources du premier.
