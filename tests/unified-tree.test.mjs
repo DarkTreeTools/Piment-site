@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { unifiedTree, WATER } from '../src/world/unified-tree.js'
+import { packSoil, unifiedTree, WATER } from '../src/world/unified-tree.js'
 import { selectTerrain } from '../src/engine/terrain-lod.js'
 import { rasterFeatures } from '../src/world/feature-pages.js'
 
@@ -101,9 +101,23 @@ test('holes, retaining faces and high relief force local subdivision', () => {
 
 test('mixed tiles keep per-cell soil gain and roughness without painting road or water', () => {
   const { soil } = scene(16, { painted:true })
-  const sample = (x,z) => [...soil.slice(4*(16*z+x),4*(16*z+x+1))]
-  assert.deepEqual(sample(0,0), [0,40,50,210])
-  assert.deepEqual(sample(12,0), [60,40,50,210])
-  assert.deepEqual(sample(12,1), [0,0,0,0])
-  assert.deepEqual(sample(12,3), [0,0,0,0])
+  const sample = (x,z) => [...soil.slice(8*(16*z+x),8*(16*z+x)+5)]
+  assert.deepEqual(sample(0,0), [0,80,100,128,210])
+  assert.deepEqual(sample(12,0), [120,80,100,128,210])
+  assert.deepEqual(sample(12,1), [0,0,0,0,0])
+  assert.deepEqual(sample(12,3), [0,0,0,0,0])
+})
+
+test('land cover labels align with 2x2 cells across atlas rows and layers', () => {
+  const grid = {nx:3,nz:2,cols:7,rows:5}
+  const labels = Uint8Array.of(130,3,5,6,7,143)
+  const cells = new Uint8Array(6*4*8).fill(45)
+  const { pixels,layers } = packSoil(cells,labels,grid,10,2)
+  assert.equal(layers,3)
+  for (let i=0; i<24; i++) {
+    const k = 8*i
+    assert.equal(pixels[k+5],labels[Math.floor(i/12)*3+Math.floor((i%6)/2)])
+    assert.deepEqual([...pixels.slice(k,k+5)],[45,45,45,45,45])
+  }
+  assert.throws(()=>packSoil(cells,labels,grid,9,2),/dimensions/)
 })

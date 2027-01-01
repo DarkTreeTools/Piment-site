@@ -4,6 +4,18 @@ import { terrainPyramid } from './terrain-pyramid.js'
 // slot 6. Slots 7..9 reference the shared distant surface.
 export const WATER = 6, ROAD = 7, BANK = 8, RIVER = 9
 
+// The array width is even, so paired texels never straddle a row or layer.
+// The second texel replaces the habitat sampler on distant materials.
+export function packSoil(pixels, labels, grid, width, height) {
+  const { nx, nz, cols, rows } = grid
+  if (width % 2 || cols-1 !== 2*nx || rows-1 !== 2*nz ||
+      labels.length !== nx*nz || pixels.length !== (cols-1)*(rows-1)*8)
+    throw Error('Inconsistent terrain palette dimensions')
+  for (let z=0; z<rows-1; z++) for (let x=0; x<cols-1; x++)
+    pixels[8*(z*(cols-1)+x)+5] = labels[(z>>1)*nx+(x>>1)]
+  return { pixels, layers:Math.ceil(pixels.length/(width*height*4)) }
+}
+
 export function unifiedTree(ground, water, grid, dryCount) {
   const { cols, rows, mapWidth, mapDepth } = grid
   const sx = mapWidth / (cols - 1), sz = mapDepth / (rows - 1)
@@ -12,8 +24,8 @@ export function unifiedTree(ground, water, grid, dryCount) {
   const points = [], colors = [], hydro = [], tones = []
   const key = (x,z) => z * cols + x
   // Preserve the local linear palette and finish instead of stretching
-  // a single sample across a mixed fan. Alpha stores roughness.
-  const soil = new Uint8Array((cols-1)*(rows-1)*4)
+  // a single sample across a mixed fan. Store linear RGB before any overlays.
+  const soil = new Uint8Array((cols-1)*(rows-1)*8)
   const { color, soilFinish } = ground.attributes
   let original = 0
   function collect(g, start, count, slot) {
@@ -24,10 +36,10 @@ export function unifiedTree(ground, water, grid, dryCount) {
       const x = Math.floor((p[3*a] + p[3*b] + p[3*c]) / (3*sx) + gx)
       const z = Math.floor((p[3*a+2] + p[3*b+2] + p[3*c+2]) / (3*sz) + gz)
       if (!slot && soilFinish && x >= 0 && z >= 0 && x < cols-1 && z < rows-1) {
-        const k = 4*(z*(cols-1)+x)
-        const gain = soilFinish.array[2*a]/255
-        for (let j=0; j<3; j++) soil[k+j] = Math.round(color.array[3*a+j]*gain)
-        soil[k+3] = soilFinish.array[2*a+1]
+        const k = 8*(z*(cols-1)+x)
+        for (let j=0; j<3; j++) soil[k+j] = color.array[3*a+j]
+        soil[k+3] = soilFinish.array[2*a]
+        soil[k+4] = soilFinish.array[2*a+1]
       }
       const id = key(Math.max(0, Math.min(cols-2, x)) & ~3, Math.max(0, Math.min(rows-2, z)) & ~3)
       let leaf = leaves.get(id)

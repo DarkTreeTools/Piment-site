@@ -1,3 +1,4 @@
+import { packSoil } from '../world/unified-tree.js'
 import { T } from './math.js'
 import { replaceShader } from '../shaders.js'
 import { featureProfiles } from '../world/feature-profiles.js'
@@ -5,7 +6,7 @@ import { featureProfiles } from '../world/feature-profiles.js'
 function generate(triangles, width, height, signal, bed, soil) {
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('../world/feature-pages.worker.js?v=079e261d86d4', import.meta.url), { type: 'module' })
+    const worker = new Worker(new URL('../world/feature-pages.worker.js?v=28686ac4a3db', import.meta.url), { type: 'module' })
     function close() {
       signal.removeEventListener('abort', cancel)
       worker.terminate()
@@ -18,9 +19,9 @@ function generate(triangles, width, height, signal, bed, soil) {
   })
 }
 
-function maskMaterial(mat, texture, span, wet, bank = false, palette = false) {
+function maskMaterial(mat, texture, span, wet, bank = false, palette = null) {
   const compile = mat.onBeforeCompile
-  mat.customProgramCacheKey = () => 'piment-feature-' + (palette ? 'palette-' : '') + (wet ? 'water' : bank ? 'bank' : 'road')
+  mat.customProgramCacheKey = () => 'piment-feature-' + (palette ? 'palette-' + palette.layers + '-' : '') + (wet ? 'water' : bank ? 'bank' : 'road')
   mat.onBeforeCompile = function (s, renderer) {
     compile.call(this, s, renderer)
     s.uniforms.featureField = { value: texture }
@@ -28,29 +29,58 @@ function maskMaterial(mat, texture, span, wet, bank = false, palette = false) {
     s.vertexShader = 'varying vec2 featureUV; uniform vec2 featureSpan;\n' +
       replaceShader(s.vertexShader, '#include <begin_vertex>',
         '#include <begin_vertex>\nfeatureUV=position.xz/featureSpan+.5;')
-    s.fragmentShader = 'varying vec2 featureUV; uniform highp sampler2DArray featureField;\n' +
-      replaceShader(s.fragmentShader, '#include <color_fragment>', `#include <color_fragment>
+    const field = `varying vec2 featureUV; uniform highp sampler2DArray featureField;
+`
+    const coverageShader = `
  vec2 fp = featureUV * vec2(textureSize(featureField,0).xy);
  float footprint = max(length(dFdx(fp)), length(dFdy(fp)));
  vec4 dist = (textureLod(featureField,vec3(featureUV,0.),0.)-.5)*8.;
- vec4 coverage = texture(featureField,vec3(featureUV,1.));
+ // Integrate the footprint in screen space. A single isotropic mip
+ // washes out thin roads and rounds off the inside of river bends.
+ vec2 du = dFdx(featureUV)*.25, dv = dFdy(featureUV)*.25;
+ float level = max(0.,log2(max(.001,footprint)) - 1.3);
+ vec4 coverage = .25*(
+    textureLod(featureField,vec3(featureUV+du+dv,1.),level)
+   +textureLod(featureField,vec3(featureUV-du+dv,1.),level)
+   +textureLod(featureField,vec3(featureUV+du-dv,1.),level)
+   +textureLod(featureField,vec3(featureUV-du-dv,1.),level));
  float aa = max(.38, .55*footprint);
  vec4 feature = mix(1.-smoothstep(vec4(-aa),vec4(aa),dist),coverage,smoothstep(.8,2.,footprint));
  ${wet ? 'if(feature.r < .5) discard;' : `
  ${bank ? 'if(feature.r >= .5) discard;' : 'feature.r = 0.;'}
- ${palette ? `ivec3 dims = textureSize(featureField,0);
- ivec2 cell = clamp(ivec2(fp),ivec2(0),dims.xy-1);
- vec4 soilSample = texelFetch(featureField,ivec3(cell,dims.z-1),0);
- if (soilSample.a > 0.) diffuseColor.rgb = soilSample.rgb;` : ''}
  vec3 roadWeight = vec3(max(0.,feature.g-feature.b),max(0.,feature.b-feature.a),feature.a);
- vec3 base = diffuseColor.rgb * (1.-feature.g)
-   + vec3(.246,.191,.122)*roadWeight.x + vec3(.791,.730,.565)*roadWeight.y
-   + vec3(.065,.076,.098)*roadWeight.z;
- diffuseColor.rgb=mix(base,vec3(.035,.224,.297),feature.r);`}
-`)
-    if (palette) s.fragmentShader = replaceShader(s.fragmentShader, '#include <roughnessmap_fragment>',
-      `#include <roughnessmap_fragment>
-       if (soilSample.a > 0.) roughnessFactor = soilSample.a;`)
+`}
+`
+    const paint = wet ? '' : `
+ // Blend subpixel paint in perceptual space before lighting.
+ vec3 featureBase = sqrt(max(diffuseColor.rgb,vec3(0.))) * (1.-feature.g)
+   + sqrt(vec3(.246,.191,.122))*roadWeight.x + sqrt(vec3(.791,.730,.565))*roadWeight.y
+   + sqrt(vec3(.065,.076,.098))*roadWeight.z;
+ featureBase *= featureBase;
+ diffuseColor.rgb=mix(featureBase,vec3(.035,.224,.297),feature.r);`
+    if (!palette) {
+      s.fragmentShader = field + replaceShader(s.fragmentShader, '#include <color_fragment>',
+        '#include <color_fragment>\n' + coverageShader + paint)
+      return
+    }
+    // The original ground shader is already at the fragment sampler limit.
+    // Replace its habitat mask with the exact cell label from the array.
+    const sample = `
+ ivec2 gridSize = ivec2(naturalGrid)*2;
+ ivec2 ij = clamp(ivec2(featureUV*vec2(gridSize)),ivec2(0),gridSize-1);
+ int address = 2*(ij.y*gridSize.x+ij.x);
+ ivec3 dims = textureSize(featureField,0);
+ int line = address/dims.x;
+ ivec3 tile = ivec3(address%dims.x,line%dims.y,dims.z-${palette.layers}+line/dims.y);
+ vec4 groundCell = texelFetch(featureField,tile,0);
+ vec4 groundMeta = texelFetch(featureField,tile+ivec3(1,0,0),0);
+ if(groundCell.a>0.) diffuseColor.rgb=groundCell.rgb;
+ vec2 localFinish=groundCell.a>0. ? vec2(groundCell.a,groundMeta.r) : vec2(1.,.84);
+`
+    const frag = replaceShader(s.fragmentShader, '#include <color_fragment>', '#include <color_fragment>\n'+sample)
+    // Paint only after the natural, farm, town and quarry layers.
+    s.fragmentShader = field + replaceShader(frag, '#include <metalnessmap_fragment>',
+      '#include <metalnessmap_fragment>\n'+coverageShader+paint)
   }
   return mat
 }
@@ -70,9 +100,10 @@ export async function featureMaterials(hd, water, grid, ink, triangles, signal, 
   const width = 2 * Math.ceil((cols - 1) * scale / 2), height = Math.round((rows - 1) * scale)
   const attr = water?.geometry.attributes
   const bed = attr && { positions: attr.position.array, colors: attr.color.array, hydro: attr.hydro.array, span:[w,d] }
-  const palette = pixels && { pixels, cols:cols-1, rows:rows-1 }
+  const ground = [hd.material].flat()[0]
+  const palette = pixels && packSoil(pixels, ground.userData.mask.image.data, grid, width, height)
   const data = await generate(triangles, width, height, signal, bed, palette)
-  const texture = new T.DataArrayTexture(data, width, height, (bed ? 3 : 2) + (palette ? 1 : 0))
+  const texture = new T.DataArrayTexture(data, width, height, (bed ? 3 : 2) + (palette?.layers ?? 0))
   texture.generateMipmaps = true
   texture.minFilter = T.LinearMipmapLinearFilter
   texture.magFilter = T.LinearFilter
@@ -83,9 +114,13 @@ export async function featureMaterials(hd, water, grid, ink, triangles, signal, 
     vertexColors: true, side: T.DoubleSide, roughness: .84, flatShading: true,
   })
   const bank = soil.clone()
-  if (palette) soil.onBeforeCompile = bank.onBeforeCompile = hd.userData.baseSoil
-  maskMaterial(soil, texture, span, false, false, !!palette)
-  maskMaterial(bank, texture, span, false, true, !!palette)
+  if (palette) for (const mat of [soil,bank]) {
+    mat.userData.soilFinish = true
+    mat.userData.featureSoil = true
+    mat.onBeforeCompile = ground.onBeforeCompile
+  }
+  maskMaterial(soil, texture, span, false, false, palette)
+  maskMaterial(bank, texture, span, false, true, palette)
   let river
   if (water) {
     // Reuse the original compile hook, including deck contacts, foam, HDR
@@ -112,7 +147,7 @@ function legacyRegions({ landIds, waterIds, regions, soil, bank, river, width, h
     region.reduced = region.indices.length / 3 * (region.wet ? 2 : 1)
     function add(g, mat, isWater) {
       const mesh = new T.Mesh(g, mat)
-      mesh.name = isWater ? 'Eau · secteur' : 'Terrain · secteur'
+      mesh.name = isWater ? 'Eau Â· secteur' : 'Terrain Â· secteur'
       mesh.userData.water = isWater
       mesh.featureRegion = region
       mesh.featureFar = true

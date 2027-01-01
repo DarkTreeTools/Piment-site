@@ -916,24 +916,21 @@ async function buildLand(
     const baseSoil = mat.onBeforeCompile
     mat.onBeforeCompile = function (shader, renderer) {
       baseSoil.call(this, shader, renderer)
-      shader.vertexShader =
-        'attribute vec2 soilFinish; varying vec2 vFinish;\n' +
-        replaceShader(
-          shader.vertexShader,
-          '#include <begin_vertex>',
-          '#include <begin_vertex>\nvFinish=soilFinish;',
-        )
-      shader.fragmentShader =
-        'varying vec2 vFinish;\n' +
-        replaceShader(
-          shader.fragmentShader,
-          '#include <roughnessmap_fragment>',
-          '#include <roughnessmap_fragment>\ndiffuseColor.rgb*=vFinish.x; roughnessFactor=vFinish.y+.18*textureTone;',
-        )
+      const packed = this.userData.featureSoil
+      if (!packed) {
+        shader.vertexShader =
+          'attribute vec2 soilFinish; varying vec2 vFinish;\n' +
+          replaceShader(shader.vertexShader, '#include <begin_vertex>',
+            '#include <begin_vertex>\nvFinish=soilFinish;')
+        shader.fragmentShader = 'varying vec2 vFinish;\n' + shader.fragmentShader
+      }
+      const finish = packed ? 'localFinish' : 'vFinish'
+      shader.fragmentShader = replaceShader(shader.fragmentShader, '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+         diffuseColor.rgb*=${finish}.x; roughnessFactor=${finish}.y+.18*textureTone;`)
     }
     naturalMaterial(mat, habitatIds, nx, nz, mapWidth, mapDepth, landColors)
     hd = new T.Mesh(g, paving ? paving.materials(mat) : mat)
-    hd.userData.baseSoil = baseSoil
     hd.userData.hd = true
     hd.userData.dryCount = dryCount
     hd.userData.habitatIds = habitatIds

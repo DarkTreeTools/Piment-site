@@ -117,16 +117,18 @@ function naturalMaterial(material, mask, width, height, spanX, spanZ, landColors
     shader.uniforms.habitatColors = { value: blend.base }
     shader.uniforms.habitatPatterns = { value: blend.patterns }
     shader.uniforms.naturalGrid = { value: new T.Vector2(width, height) }
-    shader.uniforms.naturalMask = { value: texture }
+    const packed = this.userData.featureSoil
+    if (!packed) shader.uniforms.naturalMask = { value: texture }
     shader.uniforms.naturalSpan = { value: new T.Vector2(spanX, spanZ) }
     shader.fragmentShader =
-      'uniform sampler2D habitatColors,habitatPatterns;uniform vec2 naturalGrid;uniform sampler2D naturalMask;uniform vec2 naturalSpan;\n' +
+      'uniform sampler2D habitatColors,habitatPatterns;uniform vec2 naturalGrid;uniform vec2 naturalSpan;\n' +
+      (packed ? '' : 'uniform sampler2D naturalMask;\n') +
       replaceShader(
         shader.fragmentShader,
         '#include <color_fragment>',
         `#include <color_fragment>
       vec2 habitatUV=groundPos.xz/naturalSpan+.5;
-      float habitatId=floor(texture2D(naturalMask,habitatUV).r*255.+.5);
+      float habitatId=floor(${packed ? 'groundMeta.g' : 'texture2D(naturalMask,habitatUV).r'}*255.+.5);
       bool boundary=habitatId>127.;
       if(boundary)habitatId-=128.;
       // Shared with farm and city overlays after the detail branch.
