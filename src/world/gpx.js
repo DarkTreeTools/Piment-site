@@ -70,13 +70,13 @@ function parseGPX(xml, Parser = DOMParser) {
         lon = (Number(lon) * Math.PI) / 180
         if (prev) {
           const { dx, dz } = localOffset(prev, lat, lon)
-          x += dx
-          z += dz
           if (!first) {
             let d = Math.hypot(dx, dz)
             if (d < 0.01) continue
             total += d
           }
+          x += dx
+          z += dz
         }
         if (!e || !Number.isFinite(+e)) valid = false
         else {

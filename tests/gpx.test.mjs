@@ -49,3 +49,8 @@ test('routes, duplicate samples and missing heights retain their semantics', () 
   assert.throws(()=>parse([[[0,0],[200,1]]]), /invalides/)
   assert.throws(()=>parse([[[0,10],[0,10]]]), /Aucune trace/)
 })
+test('dropped sub-centimetre jitter cannot shift later coordinates', () => {
+  const start = [1, 0], end = [1.02, 4]
+  const jitter = Array.from({length:1000}, () => [1.0000001, 9000])
+  assert.deepEqual(parse([[start, ...jitter, end]]), parse([[start, end]]))
+})
