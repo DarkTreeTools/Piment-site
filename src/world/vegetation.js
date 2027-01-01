@@ -644,6 +644,7 @@ function miniBatch(parent, items, scale, near = false) {
       rows.length,
     )
     m.name = 'Biome · ' + name
+    m.userData.plant = isPlant(name)
     if (!near) varyFinish(m, m.material)
     rows.forEach(({ x, y, z, size = 1, yaw: fixed }, i) => {
       let plant = isPlant(name)

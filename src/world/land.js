@@ -41,6 +41,7 @@ async function buildLand(
   signal,
   milestone = () => {},
 ) {
+  const landscapeStart = performance.now()
   const logIncident = incidentReporter()
   let { groups, valid } = parsed,
     points = groups.flat(),
@@ -1684,6 +1685,8 @@ async function buildLand(
     ground: hd,
     sectors,
     buildMs,
+    landscapeMs: performance.now() - landscapeStart,
+    gridStep: [mapWidth / (2 * nx * metre), mapDepth / (2 * nz * metre)],
     north,
     treeAt,
     nx,

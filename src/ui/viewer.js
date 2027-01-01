@@ -1,4 +1,5 @@
 import { state } from '../state.js'
+import { createProfiler } from './profiler.js'
 import { pickSurface } from '../engine/surface-bvh.js'
 import { updateSectors } from '../engine/sectors.js'
 import { contour } from '../world/contour.js'
@@ -67,7 +68,7 @@ fpsToggle.onclick = () => {
 }
 document.addEventListener('visibilitychange', resetMeter)
 function renderMap() {
-  state.detailSpec?.land?.ink?.userData.dye?.update(waveTime.value)
+  if (profiler.allow('water')) state.detailSpec?.land?.ink?.userData.dye?.update(waveTime.value)
   state.R.render(state.S, state.C)
   if (meter.hidden || document.hidden) return
   const stamp = document.timeline.currentTime
@@ -83,7 +84,7 @@ let windTime = 0,
   lastRendered = 0,
   ambientFrame = 0
 function movingClouds() {
-  return enabled && +wind.value > 0 && +$('cloudAmount').value > 0 && state.detailSpec?.land?.frame?.tracks
+  return profiler.allow('clouds') && enabled && +wind.value > 0 && +$('cloudAmount').value > 0 && state.detailSpec?.land?.frame?.tracks
 }
 function refreshMotion() {
   toggle.textContent = enabled ? 'Mettre en pause' : 'Reprendre'
@@ -135,7 +136,7 @@ function refreshClouds() {
     state.R,
     state.C,
     state.S.userData.airSun.value,
-    +$('cloudAmount').value / 100,
+    profiler.allow('clouds') ? +$('cloudAmount').value / 100 : 0,
     state.detailSpec?.land,
     windTime,
     +$('shadowStrength').value / 100,
@@ -147,10 +148,14 @@ function animateAmbient() {
   ambientFrame = 0
   scheduleAmbient()
   if (!ambientFrame || frame || drag || performance.now() - lastRendered < 65) return
+  profiler.measure('Repos', renderAmbient)
+}
+function renderAmbient() {
   updateTime()
   if (movingClouds()) refreshClouds()
   renderMap()
 }
+const profiler = createProfiler(queueDraw)
 refreshMotion()
 
 // Periodic wave slopes and a broken crest mask, shared by every route.
@@ -446,6 +451,9 @@ function fieldOfView(zoom) {
   return 10 + 14 * (1 - Math.pow(Math.max(zoom, 1), -0.57))
 }
 function draw() {
+  return profiler.measure('Vue', drawView)
+}
+function drawView() {
   scheduleAmbient()
   updateTime()
   let w = M.clientWidth,
@@ -497,6 +505,7 @@ function draw() {
   state.C.updateMatrixWorld()
   refreshClouds()
   updateSectors(state.detailSpec?.land, state.C, state.R.shadowMap.needsUpdate)
+  profiler.filterSectors()
   const proj = new T.Matrix4().multiplyMatrices(state.C.projectionMatrix, state.C.matrixWorldInverse),
     v = new V()
   function projectIntoView(p) {

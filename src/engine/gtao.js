@@ -105,6 +105,10 @@ const lastView = new T.Matrix4()
 const view = new T.Matrix4()
 let previousLand, previousScale
 
+export function invalidateHorizons() {
+  previousLand = undefined
+}
+
 // The visibility field is independent of time of day and animated water.
 export function updateHorizons(renderer, scene, camera, land) {
   strength.value = 0
