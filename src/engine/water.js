@@ -1,9 +1,8 @@
-import { T, V } from './math.js'
+import { createCanvas } from './context.js'
+import { tau, cos, sin, T, V } from './math.js'
 import { state } from '../state.js'
-import { waveTime, waterWind } from './context.js'
+import { waveTime } from './context.js'
 import { replaceShader } from '../shaders.js'
-import { gradedRenderers } from './hdr.js'
-import { riverDye } from './river-dye.js'
 
 function channelPotential(nx, nz, types, dir, field, speed, rates, reaches) {
   const start = performance.now(),
@@ -55,7 +54,6 @@ function channelPotential(nx, nz, types, dir, field, speed, rates, reaches) {
       best = 0,
       sign = 1,
       rate = 1
-    let guided = false
     for (const r of reaches) {
       let hit = false
       for (const [, , c, d] of r.segments) {
@@ -67,7 +65,6 @@ function channelPotential(nx, nz, types, dir, field, speed, rates, reaches) {
         }
       }
       if (!hit) continue
-      if (r.verified && r.q > 0) guided = true
       let f = r.segments[0],
         l = r.segments.at(-1)
       let dx = (l[2] - f[0]) * nx,
@@ -81,32 +78,6 @@ function channelPotential(nx, nz, types, dir, field, speed, rates, reaches) {
       }
     }
     for (let i of cells) seen[i] = 2
-    // A connected basin can contain tributaries perpendicular to its trunk.
-    // Keep the locally propagated headings when the network is directed.
-    // Remove the component into a bank and smooth along wet links only.
-    if (guided && cells.some(i => dir[2*i] || dir[2*i+1])) {
-      for (let pass=0;pass<8;pass++) {
-        for (let n=0;n<count;n++) {
-          const i=cells[pass%2?n:count-1-n]
-          let a=field[2*i]*2,b=field[2*i+1]*2,ax=0,ay=0
-          for (let j=0;j<degree[i];j++) {
-            const q=links[4*i+j]
-            a+=field[2*q]
-            b+=field[2*q+1]
-            if (Math.abs(q-i)===1) ax+=q-i
-            else ay+=(q-i)/nx
-          }
-          const normal=.65*(a*ax+b*ay)/Math.max(1,ax*ax+ay*ay)
-          a-=ax*normal
-          b-=ay*normal
-          const length=Math.hypot(a,b)||1
-          field[2*i]=a/length
-          field[2*i+1]=b/length
-        }
-      }
-      solved+=count
-      continue
-    }
     if (!best) continue
     u *= sign
     v *= sign
@@ -159,9 +130,14 @@ function channelPotential(nx, nz, types, dir, field, speed, rates, reaches) {
   return { solved, ms: performance.now() - start }
 }
 
-function riverInk(nx, nz, types, dir, rates, reaches = [], cover = []) {
+function riverInk(nx, nz, types, dir, rates, reaches = []) {
   if (!types.includes(2)) return null
-  const N = nx * nz,
+  const size = 8,
+    c = createCanvas()
+  c.width = nx * size
+  c.height = nz * size
+  const ctx = c.getContext('2d'),
+    N = nx * nz,
     field = new Float32Array(N * 2),
     known = new Uint8Array(N)
   const speedMap = new Float32Array(N).fill(1)
@@ -241,57 +217,94 @@ function riverInk(nx, nz, types, dir, rates, reaches = [], cover = []) {
     }
   }
   const diagnostics = channelPotential(nx, nz, types, dir, field, speedMap, rates, reaches)
-  const ids = []
-  for (let i = 0; i < N; i++) if (types[i] === 2) ids.push(i)
-  // Art direction only: estimate a continuous river palette from the banks.
-  // A broad channel has less bank influence and keeps its deep blue centre.
-  const hue = new Float32Array(N), load = new Float32Array(N)
-  for (const i of ids) {
-    const x = i % nx, y = Math.floor(i / nx)
-    let tint = 0, dye = 0, mass = 5
-    for (let b = -3; b <= 3; b++)
-      for (let a = -3; a <= 3; a++) {
-        const kind = cover[cell(x + a, y + b)]
-        if (!kind || kind === 1) continue
-        const weight = 1 / (1 + .25 * (a * a + b * b))
-        mass += weight
-        if (kind === 2 || kind === 5) tint -= weight
-        if (kind === 7 || kind === 8 || kind === 10) tint += weight
-        if (kind === 4 || kind === 9) dye += weight
-        else if (kind === 3 || kind === 6) dye += .28 * weight
+  function tangent(x, y, dx, dy) {
+    let a = Math.floor(x - 0.5),
+      b = Math.floor(y - 0.5),
+      u = 0,
+      v = 0
+    for (let i = a; i <= a + 1; i++)
+      for (let j = b; j <= b + 1; j++) {
+        let k = cell(i, j)
+        if (types[k] !== 2) continue
+        let fx = field[k * 2],
+          fy = field[k * 2 + 1],
+          w = (1 - Math.abs(x - i - 0.5)) * (1 - Math.abs(y - j - 0.5))
+        if (fx * dx + fy * dy < 0) w = -w
+        u += w * fx
+        v += w * fy
       }
-    hue[i] = tint / mass
-    load[i] = .32 * dye / mass
-    // Fit the local channel axis to nearby water, retaining downstream sign.
-    let xx=0,xy=0,yy=0
-    for(let b=-3;b<=3;b++) for(let a=-3;a<=3;a++){
-      if(types[cell(x+a,y+b)]!==2) continue
-      const w=1/(1+a*a+b*b)
-      xx+=a*a*w
-      xy+=a*b*w
-      yy+=b*b*w
-    }
-    const strength=Math.hypot(xx-yy,2*xy)/(xx+yy||1)
-    if(strength>.2){
-      const angle=.5*Math.atan2(2*xy,xx-yy)
-      const u=Math.cos(angle),v=Math.sin(angle)
-      const sign=field[2*i]*u+field[2*i+1]*v<0?-1:1
-      const t=Math.min(.92,1.6*(strength-.2))
-      const a=field[2*i]*(1-t)+u*sign*t,b=field[2*i+1]*(1-t)+v*sign*t
-      const length=Math.hypot(a,b)||1
-      field[2*i]=a/length
-      field[2*i+1]=b/length
-    }
+    let l = Math.hypot(u, v) || 1
+    return [u / l, v / l]
   }
-  // RG velocity, B forest-to-mineral tint, A suspended pigment concentration.
+  let seed = 712,
+    rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  const occupied = new Uint8Array(N * 16),
+    used = (x, y) => Math.floor(y * 4) * nx * 4 + Math.floor(x * 4)
+  ctx.scale(size, size)
+  ctx.lineCap = 'round'
+  let ids = []
+  for (let i = 0; i < N; i++) if (types[i] === 2) ids.push(i)
+  for (let i = ids.length - 1; i > 0; i--) {
+    let j = Math.floor(rand() * (i + 1))
+    ;[ids[i], ids[j]] = [ids[j], ids[i]]
+  }
+  for (let trial = 0; trial < 3; trial++)
+    for (let i of ids) {
+      let x = (i % nx) + rand(),
+        y = Math.floor(i / nx) + rand()
+      if (occupied[used(x, y)]) continue
+      let line = [],
+        u = field[2 * i],
+        v = field[2 * i + 1]
+      for (let sign of [-1, 1]) {
+        let X = x,
+          Y = y,
+          dx = u,
+          dy = v
+        for (let step = 0; step < 80; step++) {
+          ;[dx, dy] = tangent(X, Y, dx, dy)
+          X += sign * 0.23 * dx
+          Y += sign * 0.23 * dy
+          if (types[cell(X, Y)] !== 2 || occupied[used(X, Y)]) break
+          if (sign < 0) line.unshift([X, Y])
+          else line.push([X, Y])
+        }
+      }
+      if (line.length < 9) continue
+      let phase = rand() * tau,
+        speed = 1,
+        period = (5.6 + rand() * 2.2) * speedMap[i]
+      ctx.lineWidth = 0.115 + rand() * 0.063
+      for (let j = 1; j < line.length; j++) {
+        let [X, Y] = line[j],
+          a = phase + (j * 0.23 * tau) / period
+        ctx.globalAlpha = Math.min(1, j / 5, (line.length - j) / 5)
+        ctx.strokeStyle =
+          'rgb(' +
+          Math.round(128 + 125 * cos(a)) +
+          ',' +
+          Math.round(128 + 125 * sin(a)) +
+          ',' +
+          (speed ? 255 : 0) +
+          ')'
+        ctx.beginPath()
+        ctx.moveTo(...line[j - 1])
+        ctx.lineTo(X, Y)
+        ctx.stroke()
+        for (let b = -6; b <= 6; b++)
+          for (let a = -6; a <= 6; a++) if (a * a + b * b <= 36) occupied[used(X, Y) + b * nx * 4 + a] = 1
+      }
+    }
+  let tex = new T.CanvasTexture(c)
+  tex.flipY = false
+  tex.anisotropy = 2
+  // Low resolution vector map, signed speed in RG. Extend past the polygon edge.
   const pixels = new Uint8Array(N * 4)
   for (let i = 0; i < N; i++) {
     let x = i % nx,
       y = Math.floor(i / nx),
       u = 0,
       v = 0,
-      tint = 0,
-      dye = 0,
       total = 0
     for (let b = -2; b <= 2; b++)
       for (let a = -2; a <= 2; a++) {
@@ -300,49 +313,53 @@ function riverInk(nx, nz, types, dir, rates, reaches = [], cover = []) {
         let w = (3 - Math.abs(a)) * (3 - Math.abs(b))
         u += field[2 * q] * w * speedMap[q]
         v += field[2 * q + 1] * w * speedMap[q]
-        tint += hue[q] * w
-        dye += load[q] * w
         total += w
       }
     let k = 105 / Math.max(total, 1)
     pixels[i * 4] = 128 + Math.round(u * k)
     pixels[i * 4 + 1] = 128 + Math.round(v * k)
-    pixels[i * 4 + 2] = 128 + Math.round(127 * tint / Math.max(total, 1))
-    pixels[i * 4 + 3] = Math.round(255 * dye / Math.max(total, 1))
+    pixels[i * 4 + 3] = 255
   }
   const current = new T.DataTexture(pixels, nx, nz)
   current.minFilter = current.magFilter = T.LinearFilter
   current.needsUpdate = true
-  current.userData.dye = riverDye(nx, nz, types, reaches, current)
-  // The detailed shoreline can wind outside the coarse flow grid.
-  // Pad the texture into dry texels without changing water classification.
-  const fringe = ids.slice()
-  for (const i of ids) known[i] = 1
-  let head = 0
-  for (let depth = 0; depth < 10; depth++) {
-    const end = fringe.length
-    while (head < end) {
-      const i = fringe[head++]
-      for (const j of [i-1,i+1,i-nx,i+nx]) {
-        if ((types[j] !== 0 && types[j] !== 3) || known[j] || Math.abs(i%nx-j%nx)>1) continue
-        known[j] = 1
-        fringe.push(j)
-        if (depth >= 2 || types[j] === 3) pixels.copyWithin(4*j,4*i,4*i+4)
-        else pixels[4*j+3] = pixels[4*i+3]
-      }
-    }
-  }
-  current.userData.channels = diagnostics
-  return current
+  tex.userData.current = current
+  tex.userData.channels = diagnostics
+  tex.addEventListener('dispose', () => current.dispose())
+
+  return tex
 }
 
 function bindInk(shader, land, ox = 0, oz = 0, unit = 1) {
+  shader.uniforms.riverPattern = { value: land?.ink || null }
   const w = land?.w || 1,
     d = land?.d || 1
   shader.uniforms.riverUV = { value: new T.Vector4(unit / w, unit / d, 0.5 + ox / w, 0.5 + oz / d) }
 }
 const rippleGLSL = `
-uniform float waveTime;uniform vec4 riverUV;uniform bool hydroDebug;
+const vec3 stillBlue=vec3(.03434,.3467,.57758);
+uniform float waveTime;uniform sampler2D riverPattern;uniform vec4 riverUV;
+vec3 ripples(vec2 p){
+ float t=0.;
+ float swell=sin(p.y*13.+p.x*3.4+t*.85+sin(p.x*6.-t*.35));
+ float crest=p.y*72.+p.x*4.+swell*1.1+t*1.55;
+ float band=sin(crest);
+ float fade=1.-smoothstep(1.,3.6,fwidth(crest));
+ float gleam=smoothstep(.82,1.,band)*smoothstep(.28,.92,sin(p.x*13.-t*.7+p.y*3.)*cos(p.y*9.+t*.41));
+ float small=smoothstep(.93,1.,sin(p.y*93.-p.x*6.+swell-t*1.3))*smoothstep(.55,.94,cos(p.x*22.+t*.42+p.y*11.));
+ return vec3(.012,.032,.037)*swell+fade*(vec3(.25,.32,.31)*(gleam+.5*small)+vec3(.004,.012,.016)*band);
+}
+vec3 waterEffect(vec2 p,vec3 info,vec2 world){
+ vec2 uv=world*riverUV.xy+riverUV.zw;
+ vec4 ink=texture2D(riverPattern,uv);
+ float river=1.-smoothstep(.12,.42,abs(info.x-2.));
+ vec2 phase=ink.rg*2.-1.;
+ float t=waveTime*1.32;
+ float crest=dot(phase,vec2(cos(t),sin(t)));
+ float lines=smoothstep(.02,.46,crest)*ink.a;
+ vec3 current=vec3(-.018,.004,.062)+vec3(.25,.37,.41)*lines;
+ return mix(info.x<.5?ripples(p*.82)*.86:vec3(0.),current,river);
+}
 `
 
 let waveAtlas
@@ -406,19 +423,13 @@ function waterMaterial(sea = false, waterData = null) {
     side: T.DoubleSide,
     vertexColors: !sea,
   })
-  if (gradedRenderers.has(state.R)) mat.defines.WATER_HDR_MASK = 1
-  mat.defines.WATER_CLOUD_LIGHT = 1
   mat.onBeforeCompile = s => {
     s.uniforms.rapidMask = { value: waterData?.ink?.userData.foam || null }
-    s.uniforms.currentMap = { value: waterData?.ink || null }
+    s.uniforms.currentMap = { value: waterData?.ink?.userData.current || null }
     s.uniforms.normalTile = { value: waterNormals() }
     s.uniforms.waterSun = state.S.userData.airSun ??= { value: new V(0, 1, 0) }
-    s.uniforms.waterHorizon = state.S.userData.skyHorizon ??= { value: new T.Color() }
-    s.uniforms.waterZenith = state.S.userData.skyZenith ??= { value: new T.Color() }
     bindInk(s, waterData)
     s.uniforms.waveTime = waveTime
-    s.uniforms.hydroDebug = state.S.userData.hydroDebug ??= { value: false }
-    s.uniforms.waterWind = waterWind
     s.vertexShader =
       'attribute vec3 hydro;varying vec3 waterInfo;varying vec3 lakePos;\n' +
       replaceShader(
@@ -428,7 +439,6 @@ function waterMaterial(sea = false, waterData = null) {
       )
     s.fragmentShader =
       rippleGLSL +
-      'uniform vec3 waterHorizon,waterZenith;uniform vec2 waterWind;\n' +
       'uniform sampler2D normalTile,currentMap,rapidMask;uniform vec3 waterSun; varying vec3 waterInfo;varying vec3 lakePos;\n' +
       replaceShader(
         replaceShader(
@@ -442,50 +452,22 @@ function waterMaterial(sea = false, waterData = null) {
  float riverClass=1.-smoothstep(.15,.55,abs(waterInfo.x-2.));
  diffuseColor.rgb=mix(vec3(.034,.235,.323),vec3(.054,.253,.268),riverClass);
  #endif
- vec3 waterView=normalize(vViewPosition);
- float waterSunlight=1.;
- float waterCloud=0.;
+ float fres=pow(1.-clamp(abs(dot(normalize(vViewPosition),viewMatrix[1].xyz)),0.,1.),5.);
  // Crossfade two advected normals so bends never stretch the pattern indefinitely.
  vec2 streamUV=lakePos.xz*riverUV.xy+riverUV.zw;
- vec4 flowSample=texture2D(currentMap,streamUV);
- vec2 velocity=(flowSample.rg*255.-128.)/105.;
+ vec2 velocity=(texture2D(currentMap,streamUV).rg*255.-128.)/105.;
  float riverMask=1.-smoothstep(.12,.42,abs(waterInfo.x-2.));
  float phase=fract(waveTime*.155),offsetPhase=fract(phase+.5);
- // Continuous map-space warp breaks up the tile grid without moving with the camera.
- vec2 xz=lakePos.xz;
- vec2 warp=.13*sin(mat2(1.73,-2.31,2.07,1.19)*xz)
-          +.047*sin(mat2(4.21,3.17,-3.63,5.13)*xz);
- // Shore distance is stored in km. Blend fixed scales, never scale UVs by width.
- float openWater=0.;
- #ifdef USE_COLOR
- openWater=smoothstep(.025,.24,vColor.r);
- #endif
- // Keep the original current speed in model units at both wavelengths.
- bool channel=riverMask>.5;
- vec2 drift1=channel?velocity*(phase-.5)*(.42/1.65):waterWind*.36;
- vec2 drift2=channel?velocity*(offsetPhase-.5)*(.42/1.65):waterWind*.29;
- float blendPhase=channel?abs(2.*phase-1.):.5;
- mat2 turn=mat2(.7986,.6018,-.6018,.7986);
- vec2 fine=xz*2.63+warp;
- vec2 broad=xz*.82-warp.yx*.43;
- vec2 s1=texture2D(normalTile,turn*(broad-drift1*.82)).rg;
- vec2 s2=texture2D(normalTile,turn*(broad-drift2*.82)*1.23+vec2(.31,.73)).rg;
- vec2 swell=(mix(s1,s2,blendPhase)-.502)*turn;
+ vec2 baseUV=lakePos.xz*1.65;
+ vec3 w1=texture2D(normalTile,baseUV-velocity*(phase-.5)*.42).rgb;
+ vec3 w2=texture2D(normalTile,(baseUV-velocity*(offsetPhase-.5)*.42)*1.37+vec2(.37,.19)).rgb;
+ vec3 waves=mix(w1,w2,abs(2.*phase-1.));
+ vec2 slope=(waves.rg-.502)*riverMask;
  vec2 axis=velocity/max(length(velocity),.001);
- // Bend both phases together with the advected broad normal. Bias the
- // displacement across the stream without losing its downstream drift.
- fine+=.115*(swell-.48*riverMask*axis*dot(swell,axis));
- vec3 w1=texture2D(normalTile,fine-drift1*2.63).rgb;
- vec3 w2=texture2D(normalTile,(fine-drift2*2.63)*1.37+vec2(.37,.19)).rgb;
- vec3 waves=mix(w1,w2,blendPhase);
- vec2 slope=mix(1.2*(waves.rg-.502),swell,mix(.12,.79,openWater));
- slope-=.63*riverMask*axis*dot(slope,axis);
- // Broad, stable washes of calm and rippled water from the existing UV warp.
- float wash=smoothstep(-.18,.19,warp.x+.65*warp.y);
- float calmPatch=(1.-riverMask)*(.24+.76*wash);
- vec2 tilt=slope*mix(vec2(.108,.075),vec2(.125),riverMask)*(1.-.36*calmPatch);
- vec3 waveUp=normalize(mat3(viewMatrix)*vec3(tilt.x,1.,tilt.y));
- diffuseColor.rgb+=riverMask*vec3(-.00864,.00192,.02976);
+ slope-=.63*axis*dot(slope,axis);
+ vec3 waveUp=normalize(mat3(viewMatrix)*vec3(.073*slope.x,1.,.073*slope.y));
+ vec3 rippleInk=waterEffect(lakePos.xz,waterInfo,lakePos.xz);
+ diffuseColor.rgb+=mix(rippleInk,rippleInk*.48+vec3(.038,.066,.072)*waves.b,riverMask);
 
  
  `,
@@ -496,100 +478,26 @@ function waterMaterial(sea = false, waterData = null) {
         '#include <opaque_fragment>',
         `
  float waterDay=.06+.94*smoothstep(-.12,.28,waterSun.y);
- // Replace the material's direct specular once, after the water pigments.
- outgoingLight=max(vec3(0.),outgoingLight-reflectedLight.directSpecular);
+ bool calmWater=waterInfo.x>0.5 && abs(waterInfo.x-2.)>0.5;
+ if(calmWater)outgoingLight=mix(outgoingLight,vec3(.029,.19,.29)*waterDay,.55);
  #ifdef USE_COLOR
- // Deep water. Broad channels retain indigo, forest streams lean towards
- // jade, rocky and snow-fed channels towards a clearer glacial turquoise.
- float offshore=max(smoothstep(.035,.48,vColor.r),.84*(1.-vColor.b));
- float cloudVeil=clamp(1.-waterSunlight,0.,1.);
- float tintKey=clamp((flowSample.b*255.-128.)*(1.5/127.),-1.,1.)*riverClass;
- vec3 basin=mix(vec3(.005,.048,.114),vec3(.009,.091,.145),wash);
- basin=mix(basin,mix(vec3(.003,.032,.068),vec3(.005,.085,.109),wash),offshore*.78);
- basin=mix(basin,vec3(.009,.094,.074),max(-tintKey,0.));
- basin=mix(basin,vec3(.025,.159,.186),max(tintKey,0.));
-
- // Shallows. Fixed washes in map space, with only a small refractive shift.
- // Blue carries precomputed bottom visibility. Keep the wash fixed while
- // the surface refracts it and suspended pigment flows over it.
- vec2 bed=waterInfo.yz;
- vec2 under=xz+warp*.65+tilt*.055;
- float stain=vColor.g-.5;
- vec2 swirls=sin(mat2(9.7,-5.1,4.2,10.7)*under+warp.yx*3.+stain*4.);
- float brush=smoothstep(-.73,.73,swirls.x*.34+swirls.y*.19+stain*1.52);
- float shelf=smoothstep(.025,.99,vColor.b+(.32*brush-.16)*vColor.b);
- vec3 bottom=mix(vec3(.004,.103,.072),vec3(.028,.362,.269),brush);
- float grass=smoothstep(.42,1.,.54*bed.x+.54*shelf+.42*(1.-brush)-.31*stain);
- vec3 weeds=mix(vec3(.009,.062,.047),vec3(.107,.165,.048),wash);
- bottom=mix(bottom,weeds,grass);
- bottom=mix(bottom,vec3(.064,.114,.124),max(-bed.x,0.));
- bottom=mix(bottom,vec3(.115,.092,.046),max(-bed.y,0.)*.62);
- float bar=smoothstep(.84,1.29,.46*bed.y+.54*shelf+.49*brush+.23*wash+.24*stain);
- bottom=mix(bottom,vec3(.39,.285,.136),bar*.82);
- vec3 pigment=mix(basin,bottom,shelf*(.73+.22*wash));
-
- // Suspended dye: a separate concentration field, independent of bed depth.
- // Existing advected normals lightly break up the wash without long streaks.
- float dyeLoad=smoothstep(.035,.78,flowSample.a)*riverClass;
- float concentration=dyeLoad*(1.55-.77*dyeLoad)*clamp(1.+.14*swell.x+.10*swell.y,.86,1.1);
- vec3 dyeColor=mix(vec3(.064,.194,.164),vec3(.238,.192,.112),dyeLoad);
- pigment=mix(pigment,dyeColor,concentration);
- pigment*=1.-.14*(1.-smoothstep(0.,.024,vColor.r));
- pigment*=waterDay*(1.-.42*cloudVeil);
- outgoingLight*=mix(vec3(.39,.54,.48),vec3(.13,.22,.31),offshore);
- outgoingLight=mix(outgoingLight,pigment,.58+.18*offshore+.17*shelf-.06*riverClass+.16*concentration);
- // Reflect the sky gradient in view space, using the existing wave normals.
- vec3 skyRay=reflect(-waterView,waveUp);
- float skyHeight=clamp(dot(skyRay,viewMatrix[1].xyz),0.,1.);
- float waterSunFacing=max(0.,dot(skyRay,mat3(viewMatrix)*waterSun));
- // Match the dome's daylight gradient while retaining dawn and dusk colours.
- float clearDay=smoothstep(.04,.36,waterSun.y);
- vec3 horizonLight=mix(waterHorizon,vec3(.68,1.04,1.89),.65*clearDay);
- vec3 upperLight=mix(waterZenith,vec3(.05,.22,.88),.82*clearDay);
- // Peach near the low sun, cool pearl beneath passing cloud shadows.
- float duskBand=smoothstep(-.105,.015,waterSun.y)*(1.-smoothstep(.06,.4,waterSun.y));
- float facing2=waterSunFacing*waterSunFacing;
- vec3 pearl=mix(horizonLight,vec3(1.14,.73,.54),duskBand*(.28+.59*facing2));
- vec3 skyReturn=mix(pearl,upperLight,smoothstep(.025,.39,skyHeight));
- skyReturn*=.84+.34*facing2;
- vec3 silver=vec3(.72,.83,.89)*dot(skyReturn,vec3(.2126,.7152,.0722));
- skyReturn=mix(skyReturn,silver,.75*cloudVeil);
- vec3 cloudPearl=mix(vec3(.83,.92,1.),vec3(1.,.68,.47),duskBand*facing2);
- skyReturn=mix(skyReturn,cloudPearl*waterDay,.29*waterCloud);
- // Schlick for air/water, with a small mid-angle lift for the miniature.
- float waterEdge=1.-clamp(abs(dot(waterView,waveUp)),0.,1.);
- float edge2=waterEdge*waterEdge;
- float fres=.02+.98*edge2*edge2*waterEdge;
- fres+=(.14+.09*calmPatch+.09*duskBand*facing2)*edge2*(1.-fres);
- outgoingLight=mix(outgoingLight,skyReturn,fres*mix(1.,.91,riverClass));
- float oblique=smoothstep(.10,.38,skyHeight)*(1.-smoothstep(.65,.95,skyHeight));
- outgoingLight*=1.-oblique*mix(.10,.22,offshore);
+ float bank=max(0.,vColor.g-1.);
+ float shallows=1.-smoothstep(0.,.33333,bank);
+ float offshore=smoothstep(.085,.65,vColor.r);
+ // Relative optical path from the mapped shore, not bathymetry.
+ vec3 attenuation=mix(vec3(1.22,.91,.43),vec3(.88,.72,.54),riverClass);
+ outgoingLight*=exp(-attenuation*offshore);
+ outgoingLight+=vec3(.095,.17,.106)*shallows*waterDay;
+ vec3 skyReturn=vec3(.36,.57,.76)*waterDay;
+ outgoingLight=mix(outgoingLight,skyReturn,.02+.28*fres);
  #endif
- // Only the core follows ripples. Anchor the soft halo to the mean surface.
+ // A soft solar glint aligned with the directional light in view space.
  #if NUM_DIR_LIGHTS > 0
- {
- vec3 flatUp=viewMatrix[1].xyz;
- vec3 waterUp=normalize(mix(flatUp,waveUp,.76));
- vec3 sunDir=directionalLights[0].direction;
- vec3 halfSun=normalize(waterView+sunDir);
- float nl=max(dot(waterUp,sunDir),0.);
- float nv=max(dot(waterUp,waterView),.001);
- float nh=clamp(dot(waterUp,halfSun),0.,1.);
- // GGX slope width from the existing ripple field, with a calm-water floor.
- float alpha=.022+.006*riverMask-.005*calmPatch+min(.009,18.*dot(tilt,tilt));
- float a2=alpha*alpha;
- float denom=(1.-nh*nh)+a2*nh*nh;
- float distribution=.31830989*a2/(denom*denom);
- // Fast correlated Smith visibility and Schlick Fresnel for water.
- float visibility=.5/max(mix(2.*nl*nv,nl+nv,alpha),.0001);
- float grazing=1.-clamp(dot(waterView,halfSun),0.,1.);
- float g2=grazing*grazing;
- float spec=distribution*visibility*nl*(.0204+.9796*g2*g2*grazing);
- // Soft roll-off keeps low sun warm. Approximate bloom in the same pass.
- float halo=clamp(dot(waterView,reflect(-sunDir,flatUp)),0.,1.);
- float solarLight=.78*spec/(spec+11.)+.046*pow(halo,165.)*smoothstep(0.,.08,dot(sunDir,flatUp));
- outgoingLight+=directionalLights[0].color*solarLight*waterSunlight;
- }
+ vec3 waterUp=waveUp;
+ vec3 reflectedSun=reflect(-directionalLights[0].direction,waterUp);
+ float alignment=max(0.,dot(normalize(vViewPosition),reflectedSun));
+ float glint=.085*pow(alignment,36.)+.42*pow(alignment,320.);
+ outgoingLight+=directionalLights[0].color*glint;
  #endif
  #ifdef USE_COLOR
  float rapidStrength=texture2D(rapidMask,streamUV).r;
@@ -602,20 +510,7 @@ function waterMaterial(sea = false, waterData = null) {
   outgoingLight=mix(outgoingLight,vec3(.92,.98,1.)*waterDay,foamAlpha*rapidStrength);
  }
  #endif
- if(hydroDebug){
-   outgoingLight=abs(waterInfo.x-2.)<.5?vec3(.006,.78,.055):
-                 abs(waterInfo.x-1.)<.5?vec3(.98,.012,.008):vec3(.25);
- }
- #include <opaque_fragment>
- #ifdef WATER_HDR_MASK
- // Carry the change in reflection elevation in the HDR water mask.
- float bend=dot(waterView,waveUp-viewMatrix[1].xyz);
- #ifdef USE_COLOR
- // Keep silhouettes anchored at the bank. Shore distance is in kilometres.
- bend*=mix(.42,1.28,smoothstep(0.,.095,vColor.r));
- #endif
- if(!hydroDebug) gl_FragColor.a=-4.+clamp(bend*12.,-.44,.44);
- #endif`,
+ #include <opaque_fragment>`,
       )
   }
   return mat

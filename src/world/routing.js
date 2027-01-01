@@ -200,7 +200,9 @@ async function automaticBike(groups, current, progress, signal) {
   const localSite = ['localhost', '127.0.0.1', '[::1]'].includes(globalThis.location?.hostname)
   for (let host of localSite ? [valLocal, valDemo] : [valDemo]) {
     if (!current()) return null
-    progress(host === valLocal ? 'Matching roads locally' : 'Sending coordinates to public Valhalla')
+    progress(
+      host === valLocal ? 'Valhalla local · Vélo de route…' : 'Valhalla public · Envoi des coordonnées…',
+    )
     try {
       let result = await matchBike(groups, host, current, signal)
       if (key && !result.parts.some(p => p.remaining))

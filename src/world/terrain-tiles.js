@@ -5,8 +5,6 @@ import { createCanvas } from '../engine/context.js'
 import { requestData } from '../services.js'
 import { elevationImage } from './scenery.js'
 import { bundledElevation } from '../../data/relief-quebec-v1.js'
-import { outline } from './contour.js'
-import { missingTiles } from './footprint.js'
 function computeFrame(points) {
   const projected = new WeakMap()
   const projectX = p => projected.get(p)?.x ?? mercatorX(p.lon),
@@ -53,46 +51,7 @@ function computeFrame(points) {
     y0,
   }
 }
-export function expandFrame(frame, groups) {
-  const { projectX, projectZ, cx, cy, mapScale, unit, tilesPerAxis } = frame
-  const tracks = groups.map(group =>
-    group.map(p => ({ x: (projectX(p) - cx) * mapScale, z: (projectZ(p) - cy) * mapScale })),
-  )
-  const loops = outline(tracks, world.span, 60)
-  if (!loops.length) return frame
-  // Le cadre de calcul est élargi sans changer le zoom ni la projection du GPX.
-  const size = axis => {
-    let radius = 0
-    for (const loop of loops) for (const p of loop) radius = Math.max(radius, Math.abs(p[axis]))
-    return Math.ceil(radius * 20 + 2) / 10
-  }
-  const mapWidth = size('x'),
-    mapDepth = size('z')
-  return {
-    ...frame,
-    tracks,
-    loops,
-    selected: missingTiles(loops, frame),
-    mapWidth,
-    mapDepth,
-    x0: cx * tilesPerAxis - mapWidth / 2 / unit,
-    y0: cy * tilesPerAxis - mapDepth / 2 / unit,
-  }
-}
-export async function elevationPixels(key, signal) {
-  const bitmap = await elevationImage(key, signal)
-  try {
-    const canvas = createCanvas()
-    canvas.width = canvas.height = 256
-    const ctx = canvas.getContext('2d')
-    ctx.drawImage(bitmap, 0, 0)
-    return ctx.getImageData(0, 0, 256, 256).data
-  } finally {
-    bitmap.close()
-  }
-}
 async function loadTerrainTiles({
-  selected,
   x0,
   y0,
   mapWidth,
@@ -113,7 +72,6 @@ async function loadTerrainTiles({
   let bundled = true
   for (let x = Math.floor(x0); x <= Math.floor(x0 + mapWidth / unit); x++) {
     for (let y = Math.floor(y0); y <= Math.floor(y0 + mapDepth / unit); y++) {
-      if (selected && !selected.has(x + ',' + y)) continue
       if (!bundledElevation[zoom + '/' + x + '/' + y]) bundled = false
     }
   }
@@ -121,14 +79,17 @@ async function loadTerrainTiles({
   if (!estimated)
     for (let x = Math.floor(x0); x <= Math.floor(x0 + mapWidth / unit); x++)
       for (let y = Math.floor(y0); y <= Math.floor(y0 + mapDepth / unit); y++) {
-        if (selected && !selected.has(x + ',' + y)) continue
-        const [tx, ty] = selected?.get(x + ',' + y) ?? [x, y]
         jobs.push(async () => {
-          const pixels = await elevationPixels(zoom + '/' + tx + '/' + ty, signal).catch(error => {
+          let bitmap = await elevationImage(zoom + '/' + x + '/' + y, signal).catch(error => {
             logIncident('Mapzen', error)
             throw Object.assign(new Error('Mapzen', { cause: error }), { source: 'Mapzen' })
           })
-          tiles.set(x + ',' + y, pixels)
+          let canvas = createCanvas()
+          canvas.width = canvas.height = 256
+          let tileContext = canvas.getContext('2d')
+          tileContext.drawImage(bitmap, 0, 0)
+          bitmap.close()
+          tiles.set(x + ',' + y, tileContext.getImageData(0, 0, 256, 256).data)
         })
         if (template) {
           const tile = { x, y }
@@ -136,7 +97,7 @@ async function loadTerrainTiles({
           jobs.push(async () => {
             try {
               tile.bytes = await requestData(
-                template.replace('{z}', zoom).replace('{x}', tx).replace('{y}', ty),
+                template.replace('{z}', zoom).replace('{x}', x).replace('{y}', y),
                 signal,
               ).then(r => r.arrayBuffer())
             } catch (error) {

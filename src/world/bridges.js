@@ -489,7 +489,7 @@ function bridgeFrames(net, terrainAt, scene) {
     mesh.scale.y = 1 / scale
     beams.forEach(({ matrix, color }, i) => {
       mesh.setMatrixAt(i, matrix)
-      mesh.setColorAt(i, new T.Color(color).multiplyScalar(0.82))
+      mesh.setColorAt(i, new T.Color(color))
     })
     mesh.instanceMatrix.needsUpdate = true
     mesh.instanceColor.needsUpdate = true

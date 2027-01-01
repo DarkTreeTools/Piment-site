@@ -276,7 +276,7 @@ function urbanPaint(hd, w, d, nx, nz, cover, use, at, list, roads, courts) {
   float cityMix=4.*cityEdge.a*(1.-cityEdge.a);
   district=mix(district,cityEdge,.6*cityMix);
   float weightCity=cityBlend*smoothstep(.035,.965,district.a+edgeNoise*.11*cityMix);
-  vec3 enamel=sRGBTransferEOTF(district).rgb*(1.+textureTone*.68);
+  vec3 enamel=pow(district.rgb,vec3(2.2))*(1.+textureTone*.68);
   diffuseColor.rgb=mix(diffuseColor.rgb,enamel,weightCity);
   float streetInk=cityBlend*texture2D(streetMask,groundPos.xz/citySpan+.5).r;
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.267,.304,.317),streetInk);

@@ -2,7 +2,7 @@
 import { state } from '../state.js'
 export function clearRide(marker) {
   for (let m of [...state.S.children])
-    if (!m.isLight && m !== marker && m.name !== 'Ciel' && !m.userData.routeOverlay) {
+    if (!m.isLight && m !== marker && m.name !== 'Ciel') {
       state.S.remove(m)
       const resources = new Set()
       m.traverse(o => {

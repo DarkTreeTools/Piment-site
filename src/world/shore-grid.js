@@ -17,32 +17,6 @@ export function smoothGrid(input, passes, cols) {
   return a
 }
 
-// Preserve narrow mapped channels at their centre, without expanding every
-// wet sample into a 3x3 square.
-export function channelFloor(mapped, k, cols) {
-  const c = mapped[k]
-  if (c < 0.025) return 0
-  const flank = Math.max(mapped[k - 1], mapped[k + 1], mapped[k - cols], mapped[k + cols])
-  const ridge = Math.min(1, c / Math.max(0.09, flank))
-  return 0.85 * ridge
-}
-
-// A diagonal pair alone is disconnected on one of the mesh diagonals.
-// Raise the two intervening corners only if the channel turns across them.
-// A lone neighbour stays below the waterline and rounds the dry bank.
-export function channelSupport(channel, k, cols) {
-  const across = Math.max(channel[k - 1], channel[k + 1])
-  const along = Math.max(channel[k - cols], channel[k + cols])
-  return Math.max(channel[k], 0.32 * Math.max(across, along), 0.63 * Math.min(across, along))
-}
-
-// The bridge, terrain and shore mesh all use the same 0.345 contour.
-// For reliable polygons move that contour toward half pixel coverage.
-export function bankCoverage(coverage, confidence, breadth) {
-  const wide = Math.min(1, Math.max(0, (breadth - 0.12) * 4))
-  return coverage - 0.14 * confidence * wide
-}
-
 // Les cinq positions d'échantillonnage ne dépendent que de leur axe.
 function offsets(length, res) {
   const out = new Int32Array(length * 5)

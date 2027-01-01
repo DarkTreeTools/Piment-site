@@ -1,7 +1,4 @@
-import { updateGrading } from '../engine/grading.js'
-import { daylight } from '../engine/daylight.js'
-import { solarExposure } from '../engine/hdr.js'
-import { V } from '../engine/math.js'
+import { T, V } from '../engine/math.js'
 import { state } from '../state.js'
 import { createDome, sunAngles } from '../engine/sky.js'
 import { $, sun, draw } from './viewer.js'
@@ -48,28 +45,35 @@ $('solarRange').oninput = () => {
 function lightScene() {
   prepareMist(state.S)
   let a = sunAngles(state.solarDate, state.solarOrigin),
-    light = daylight(a)
-  updateGrading(a)
-  state.R.toneMappingExposure = solarExposure(a.alt)
+    day = Math.min(1, Math.max(0, (a.alt + 8) / 20))
   sun.position.set(a.east, a.up, -a.north).multiplyScalar(35)
   domeUniforms.solarDir.value.copy(sun.position).normalize()
-  domeUniforms.horizon.value.copy(light.horizon)
-  domeUniforms.zenith.value.copy(light.zenith)
-  sun.intensity = light.intensity
-  sun.color.copy(light.direct)
-  ambient.intensity = light.ambient
-  ambient.color.copy(light.diffuse)
-  ambient.groundColor.copy(light.bounce)
+  const tint = domeUniforms.charcoal.value.setHex(0x30353c),
+    mean = state.detailSpec?.land?.scene?.userData.landMean
+  if (mean)
+    tint.lerp(
+      mean.clone().multiplyScalar(0.04 / Math.max(0.02, mean.r * 0.213 + mean.g * 0.715 + mean.b * 0.072)),
+      0.38,
+    )
+  sun.intensity = a.up <= 0 ? 0 : Math.min(2.35, Math.sqrt(a.up) * 3.1)
+  sun.color.set(0xff963e).lerp(new T.Color(0xfff8ea), Math.min(1, Math.max(0, a.alt / 32)))
+  ambient.intensity = 0.45 + day * 1.08
+  ambient.color.set(0x8196e0).lerp(new T.Color(0xffffff), day)
+
+  let low = day * (1 - T.MathUtils.smoothstep(a.alt, 2, 32))
   state.S.userData.haze = {
-    low: light.low,
-    sky: light.sky,
-    gold: light.gold,
+    low,
+    sky: new T.Color(0x243451).lerp(new T.Color(0xc2e3ec), day),
+    gold: new T.Color(0xffce9b),
     view: new V(),
     away: sun.position.clone().normalize().negate(),
   }
-  document.body.style.background = light.backdrop.getStyle()
+  document.body.style.background = new T.Color(0x152844)
+    .lerp(new T.Color(0xa7deeb), day)
+    .lerp(new T.Color(0xffd5ad), 0.32 * low)
+    .getStyle()
   state.S.traverse(o => {
-    if (o.isMesh && o.name !== 'Ciel' && !o.userData.routeOverlay) {
+    if (o.isMesh && o.name !== 'Ciel') {
       o.castShadow = !o.userData.water
       o.receiveShadow = true
     }

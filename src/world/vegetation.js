@@ -214,7 +214,7 @@ function miniModel(name) {
     g.rotateZ(rz)
     g.translate(x, y, z)
     let a = g.attributes.position,
-      col = new T.Color(c).multiplyScalar(isPlant(name) ? 0.72 : name === 'neige' ? 0.86 : 0.8)
+      col = new T.Color(c)
     for (let i = 0; i < (g.index?.count || a.count); i++) {
       let k = g.index ? g.index.getX(i) : i
       pos.push(a.getX(k), a.getY(k), a.getZ(k))
@@ -619,11 +619,6 @@ function miniModel(name) {
   g.computeVertexNormals()
   return g
 }
-function isPlant(name) {
-  return /^(sapin|epinette|pin|erable|bouleau|chene|saule|buisson|roseaux|herbes|peuplier|haie|pommier|vigne|fleurs|genévrier|aulne|sphaigne|lichen|linaigrette|oyat|quenouille)$/.test(
-    name,
-  )
-}
 function miniBatch(parent, items, scale, near = false) {
   let groups = new Map()
   for (let item of items) {
@@ -635,7 +630,6 @@ function miniBatch(parent, items, scale, near = false) {
       miniModel(name),
       new T.MeshStandardMaterial({
         vertexColors: true,
-        roughness: isPlant(name) ? 0.79 : 0.74,
         flatShading: true,
         side: ['herbes', 'roseaux', 'quenouille', 'oyat', 'linaigrette'].includes(name)
           ? T.DoubleSide
@@ -646,7 +640,10 @@ function miniBatch(parent, items, scale, near = false) {
     m.name = 'Biome · ' + name
     if (!near) varyFinish(m, m.material)
     rows.forEach(({ x, y, z, size = 1, yaw: fixed }, i) => {
-      let plant = isPlant(name)
+      let plant =
+        /^(sapin|epinette|pin|erable|bouleau|chene|saule|buisson|roseaux|herbes|peuplier|haie|pommier|vigne|fleurs|genévrier|aulne|sphaigne|lichen|linaigrette|oyat|quenouille)$/.test(
+          name,
+        )
       let k =
         (plant ? PIMENT_PROPS.vegetationScale : 1) *
         PIMENT_PROPS.scale *

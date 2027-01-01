@@ -1,24 +1,16 @@
-import { T, V } from './math.js'
+import { V } from './math.js'
 import { state } from '../state.js'
 import { reliefRatio } from './context.js'
 
 const floors = new WeakMap()
-const inverseWorld = new T.Matrix4()
-const local = new V()
-const offsets = [
-  [0, 0],
-  [1, 0],
-  [-1, 0],
-  [0, 1],
-  [0, -1],
-]
 function groundBelow(mesh, x, z) {
+  mesh.updateWorldMatrix(true, false)
   let g = mesh.geometry,
     p = g.attributes.position,
     idx = g.index
   if (!g.boundingBox) g.computeBoundingBox()
-  const b = g.boundingBox
-  local.set(x, 0, z).applyMatrix4(inverseWorld)
+  let b = g.boundingBox,
+    local = mesh.worldToLocal(new V(x, 0, z))
   x = local.x
   z = local.z
   if (x < b.min.x || x > b.max.x || z < b.min.z || z > b.max.z) return -Infinity
@@ -56,7 +48,7 @@ function groundBelow(mesh, x, z) {
     if (a >= -1e-6 && b >= -1e-6 && a + b <= 1.000001)
       y = Math.max(y, (1 - a - b) * p.getY(t.a) + a * p.getY(t.c) + b * p.getY(t.d))
   }
-  return isFinite(y) ? local.set(x, y, z).applyMatrix4(mesh.matrixWorld).y : -Infinity
+  return isFinite(y) ? mesh.localToWorld(new V(x, y, z)).y : -Infinity
 }
 function protectCamera() {
   let pos = state.C.position,
@@ -64,16 +56,19 @@ function protectCamera() {
   let floor = state.custom ? -0.04 : -0.26
   function probe(mesh) {
     if (!mesh.visible || (!mesh.userData.surface && !mesh.userData.hd)) return
-    // Les cinq sondes partagent le même repère local.
-    if (!mesh.userData.hd) {
-      mesh.updateWorldMatrix(true, false)
-      inverseWorld.copy(mesh.matrixWorld).invert()
-    }
-    for (const [dx, dz] of offsets) {
-      const x = pos.x + dx * state.C.near,
-        z = pos.z + dz * state.C.near
-      const y = mesh.userData.hd ? mesh.userData.sample(x, z) * reliefRatio : groundBelow(mesh, x, z)
-      floor = Math.max(floor, y)
+    for (let [dx, dz] of [
+      [0, 0],
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      let y = (mesh.userData.hd ? (_, a, b) => mesh.userData.sample(a, b) : groundBelow)(
+        mesh,
+        pos.x + dx * state.C.near,
+        pos.z + dz * state.C.near,
+      )
+      floor = Math.max(floor, mesh.userData.hd ? y * reliefRatio : y)
     }
   }
   state.S.traverse(probe)

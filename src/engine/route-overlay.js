@@ -2,7 +2,8 @@
 import { T } from './math.js'
 import { state } from '../state.js'
 import { roads } from '../config.js'
-const roadGeo = new T.InstancedBufferGeometry()
+const roadScene = new T.Scene(),
+  roadGeo = new T.InstancedBufferGeometry()
 roadGeo.setAttribute(
   'position',
   new T.Float32BufferAttribute([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, -1, 0, 1, 1, 0, 0, 1, 0], 3),
@@ -29,13 +30,6 @@ const roadMat = new T.ShaderMaterial({
   fragmentShader: `
  varying float offsetPx; varying float mode; varying vec2 local;
  varying vec2 along;
- vec4 routeColor(vec4 value){
- #ifdef HDR_ROUTE
- return sRGBTransferEOTF(value);
- #else
- return value;
- #endif
- }
  void main(){
  float x=clamp(local.x,0.,along.x);
  float radius=length(vec2(local.x-x,local.y));
@@ -53,14 +47,14 @@ const roadMat = new T.ShaderMaterial({
  if(alpha<.01)discard;
  float chevron=abs(phase+dir*(d*1.15-1.35));
  float white=tip*(1.-smoothstep(.72,1.38,chevron));
- gl_FragColor=routeColor(vec4(mix(vec3(1.,.255,.055),vec3(1.),white),alpha*mix(.84,1.,white)));return;
+ gl_FragColor=vec4(mix(vec3(1.,.255,.055),vec3(1.),white),alpha*mix(.84,1.,white));return;
  }
 
  float width=1.65+1.4*(1.-smoothstep(3.,5.,abs(mod(s,54.)-27.)));
  if(radius>width)discard;
  float direction=1.;
  float arrow=abs(mod(s,54.)-27.+direction*(radius*1.15-1.5));
- gl_FragColor=routeColor(mix(mode>2.5?vec4(1.,.58,.09,.85):vec4(1.,.32,.075,.69),vec4(1.),1.-smoothstep(.85,1.55,arrow)));return;
+ gl_FragColor=mix(mode>2.5?vec4(1.,.58,.09,.85):vec4(1.,.32,.075,.69),vec4(1.),1.-smoothstep(.85,1.55,arrow));return;
  }
  if(radius>6.8)discard;
  vec3 asphalt=vec3(.251,.282,.326);
@@ -69,7 +63,7 @@ const roadMat = new T.ShaderMaterial({
  vec3 col=mix(asphalt,vec3(1.,.85,.37),1.-smoothstep(.48,1.13,stripe));
  col=mix(col,vec3(1.,.975,.91),smoothstep(4.15,4.85,radius));
  col=mix(col,vec3(.12,.18,.20),smoothstep(5.65,6.32,radius));
- gl_FragColor=routeColor(vec4(col,1.));
+ gl_FragColor=vec4(col,1.);
  }`,
   side: T.DoubleSide,
   depthTest: true,
@@ -79,18 +73,9 @@ const roadMat = new T.ShaderMaterial({
 })
 const pavement = new T.Mesh(roadGeo, roadMat)
 pavement.frustumCulled = false
-// Le tracé partage la profondeur du terrain et la même sortie HDR.
-pavement.userData.routeOverlay = true
-pavement.renderOrder = 10000
+roadScene.add(pavement)
 let prevTracks = null
-const left = new T.Vector2(),
-  right = new T.Vector2(),
-  nextNormal = new T.Vector2()
-function updateRoad(viewportWidth, viewportHeight, viewSpan, screenPaths) {
-  if (!pavement.parent) {
-    if (state.R.toneMapping === T.AgXToneMapping) roadMat.defines.HDR_ROUTE = 1
-    state.S.add(pavement)
-  }
+function renderRoad(viewportWidth, viewportHeight, viewSpan, screenPaths) {
   if (prevTracks !== state.modelTracks) {
     prevTracks = state.modelTracks
     let count = state.modelTracks.reduce((n, a) => n + a.length, 0)
@@ -133,19 +118,19 @@ function updateRoad(viewportWidth, viewportHeight, viewSpan, screenPaths) {
     }
     let run = 0
     let closed = arr.length > 2 && arr[0].p.distanceTo(arr.at(-1).p) < 0.001
-    function join(i, u) {
+    function join(i) {
       let p = arr[i],
         a = arr[i - 1] || (closed ? arr.at(-2) : p),
-        b = arr[i + 1] || (closed ? arr[1] : p)
-      u.set(p.y - a.y, a.x - p.x).normalize()
-      const v = nextNormal.set(b.y - p.y, p.x - b.x).normalize()
+        b = arr[i + 1] || (closed ? arr[1] : p),
+        u = new T.Vector2(p.y - a.y, a.x - p.x).normalize(),
+        v = new T.Vector2(b.y - p.y, p.x - b.x).normalize()
       if (!u.lengthSq()) u.copy(v)
       if (!v.lengthSq()) v.copy(u)
-      u.add(v)
+      return u
+        .add(v)
         .normalize()
         .multiplyScalar(-1 / Math.max(0.5, u.dot(v)))
     }
-    let lastEnd = -1
     for (let j = 1; j < arr.length; j++) {
       let a = arr[j - 1],
         b = arr[j],
@@ -157,12 +142,9 @@ function updateRoad(viewportWidth, viewportHeight, viewSpan, screenPaths) {
         Math.max(a.y, b.y) > -8 &&
         Math.min(a.y, b.y) < viewportHeight + 8
       ) {
-        // Deux segments visibles consécutifs partagent la même jonction.
-        if (lastEnd === j - 1) left.copy(right)
-        else join(j - 1, left)
-        join(j, right)
-        lastEnd = j
-        roadGeo.attributes.joints.setXYZW(n, left.x, left.y, right.x, right.y)
+        let l = join(j - 1),
+          r = join(j)
+        roadGeo.attributes.joints.setXYZW(n, l.x, l.y, r.x, r.y)
         ends.setXYZW(n, a.x, a.y, b.x, b.y)
         meta.setXYZ(n, a.z, b.z, run % 108)
         roadGeo.attributes.splitPx.setXY(n, a.split || 0, b.split || 0)
@@ -172,18 +154,16 @@ function updateRoad(viewportWidth, viewportHeight, viewSpan, screenPaths) {
       run += len
     }
   }
+  roadGeo.attributes.splitPx.needsUpdate = roadGeo.attributes.traceMode.needsUpdate = true
   roadGeo.instanceCount = n
-  // Seul le préfixe visible des buffers alloués pour tout le parcours est dessiné.
-  if (n)
-    for (const attr of Object.values(roadGeo.attributes)) {
-      if (!attr.isInstancedBufferAttribute) continue
-      attr.clearUpdateRanges()
-      attr.addUpdateRange(0, n * attr.itemSize)
-      attr.needsUpdate = true
-    }
+  roadGeo.attributes.joints.needsUpdate = ends.needsUpdate = meta.needsUpdate = true
   roadMat.uniforms.viewport.value.set(viewportWidth, viewportHeight)
   roadMat.uniforms.bias.value =
     ((0.002 + Math.min(0.12, (4 * viewSpan) / viewportWidth)) * 2 * state.C.near) /
     state.C.position.distanceToSquared(state.target)
+  state.R.autoClear = false
+  state.R.render(roadScene, state.C)
+  state.R.autoClear = true
 }
-export { updateRoad }
+
+export { roadScene, renderRoad }
