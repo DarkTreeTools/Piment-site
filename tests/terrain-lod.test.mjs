@@ -124,6 +124,16 @@ for (const n of [4, 8, 16]) test('shared overlay covers the entire ' + n + ' pat
   assert.ok(indices.length <= vertices.length * 6)
 })
 
+test('a camera cut restores close detail without waiting for a second frame', () => {
+  const { tree, select, validate } = fixture(16, undefined, (x,z) => x === 5 && z === 5 ? .25 : 0, true,
+    { add() { assert.fail('unexpected intermediate surface') } })
+  select(100)
+  select(3, 1, 0)
+  assert.equal(tree.stats.saved, 0)
+  assert.equal(tree.stats.maxError, 0)
+  validate()
+})
+
 for (const hz of [30, 60, 120]) test('reversible transitions settle at ' + hz + ' Hz', () => {
   const phases = []
   const { tree, select, validate } = fixture(16, undefined, undefined, true, {

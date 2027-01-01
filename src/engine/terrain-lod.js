@@ -23,9 +23,12 @@ export function sectorLOD(geometry, count, grid, morph = null) {
       const pixels = closest <= near ? Infinity : node.error * scale * focal / closest
       // Retain the reference surface near the camera, even on flat ground.
       const spacing = Math.max(sx, sz) * focal / closest
-      node.coarse = collapse || (pixels <= (node.coarse ? .48 : .32) && spacing <= (node.coarse ? 3 : 2.4))
+      const refine = morph ? .4 : .48
+      node.coarse = collapse || (pixels <= (node.coarse ? refine : .32) && spacing <= (node.coarse ? 3 : 2.4))
       const target = node.coarse ? 0 : 1
-      if (!morph || !ready) node.phase = target
+      // A camera cut can exceed the entire transition band in a single
+      // frame. Never hold a large projected error while waiting for dt.
+      if (!morph || !ready || (!collapse && (pixels > .48 || spacing > 6))) node.phase = target
       // Coarsen bottom-up. The overlay attaches to exactly four child fans.
       if (morph && node.phase === 1 && target === 0 && node.children.some(c => c.phase !== 0)) {
         for (const child of node.children) visit(child, true)

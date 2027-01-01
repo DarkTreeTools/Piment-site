@@ -124,7 +124,7 @@ p{font-size:11px;margin:6px 0 0;color:#b4c9ca}
   }
   list('times',{interval:'Image · moy. / p95',cpu:'CPU · soumission',gpu:'GPU · rendu'})
   list('mainStats',{terrain:'Terrain',roads:'Chaussée + ponts',waterTris:'Eau',plantsTris:'Végétation',tiles:'Secteurs sol / eau',lod:'Quadtree · nœuds',saved:'Triangles évités',error:'Erreur estimée'})
-  list('all',{triangles:'Triangles',calls:'Appels de dessin',shadowsCalls:'Dont appels ombres'})
+  list('all',{sdf:'SDF · cellules route / rive',sdfSaved:'Triangles évités SDF',triangles:'Triangles',calls:'Appels de dessin',shadowsCalls:'Dont appels ombres'})
   list('memory',{grid:'Pas X × Z',build:'Maillage détaillé',total:'Paysage avec attentes',geo:'Géométrie ≈',tex:'Textures ≈',units:'Samplers sol / limite frag.'})
   document.body.append(host)
   const head=root.querySelector('header')
@@ -241,6 +241,8 @@ export function createProfiler(queueDraw) {
     for(const name of ['terrain','roads','waterTris','plantsTris','triangles','calls','shadowsCalls'])
       put(name,number.format(row[name]))
     put('tiles',row.landTiles+' / '+row.wetTiles)
+    put('sdf',currentLand?.featureMask ? row.sdfRoads+' / '+row.sdfBanks : '—')
+    put('sdfSaved',currentLand?.featureMask ? number.format(row.sdfSaved) : '—')
     put('lod',currentLand?.lod ? number.format(row.nodes) + (row.moving ? ' · ' + row.moving + ' en transition' : '') : 'Désactivé')
     put('saved',currentLand?.lod ? number.format(row.saved) : '—')
     put('error',currentLand?.lod ? row.maxError.toFixed(2)+' px' : '—')
@@ -310,6 +312,10 @@ export function createProfiler(queueDraw) {
       row.calls=r.info.render.calls
       row.triangles=r.info.render.triangles
       row.landTiles=terrainTiles.size
+      const mask = land?.featureMask?.stats
+      row.sdfRoads = mask?.roads ?? 0
+      row.sdfBanks = mask?.banks ?? 0
+      row.sdfSaved = mask?.saved ?? 0
       Object.assign(row,land?.lod ?? {nodes:0,saved:0,maxError:0,moving:0})
       row.wetTiles=waterTiles.size
       row.width=r.domElement.width

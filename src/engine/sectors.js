@@ -3,7 +3,8 @@ import { sectorLOD } from './terrain-lod.js'
 
 // Un triangle appartient à un seul secteur. Les sommets et les normales restent
 // partagés, y compris sur les coutures, les chaussées et les rives.
-export function splitSurface(source, step = 2, grid = null, morph = null) {
+export function splitSurface(source, step = 2, grid = null, morph = null, features = null) {
+  const ids = source.userData.water ? features?.waterIds : features?.landIds
   const dryCount = grid ? source.userData.dryCount || 0 : 0
   const geometry = source.geometry
   const position = geometry.attributes.position
@@ -13,6 +14,7 @@ export function splitSurface(source, step = 2, grid = null, morph = null) {
   const cells = new Map()
   const vertex = new T.Vector3()
   function cellKey(i) {
+    if (ids?.[i / 3]) return 'near' + ids[i / 3]
     if (i < dryCount) i -= i % 6
     const k = index ? index[i] : i
     return Math.floor(position.getX(k) / step) + Math.floor(position.getZ(k) / step) * 65536
@@ -23,7 +25,7 @@ export function splitSurface(source, step = 2, grid = null, morph = null) {
       const key = cellKey(i)
       let cell = cells.get(key)
       if (!cell) {
-        cell = { bounds: new T.Box3(), size: 0, dry: 0, groups: new Map() }
+        cell = { bounds: new T.Box3(), size: 0, dry: 0, groups: new Map(), region: ids?.[i / 3] }
         cells.set(key, cell)
       }
       cell.size += 3
@@ -50,6 +52,7 @@ export function splitSurface(source, step = 2, grid = null, morph = null) {
     }
     part.boundingBox = cell.bounds
     const mesh = new T.Mesh(part, source.material)
+    if (cell.region) mesh.featureRegion = features.regions[cell.region - 1]
     if (cell.dry) mesh.userData.dryCount = cell.dry
     mesh.name = source.userData.water ? 'Eau · secteur' : 'Terrain · secteur'
     mesh.userData.water = !!source.userData.water
@@ -75,14 +78,14 @@ export function splitSurface(source, step = 2, grid = null, morph = null) {
   return meshes
 }
 
-export function installSectors(scene, surfaces, grid, morph) {
+export function installSectors(scene, surfaces, grid, morph, features) {
   const picking = new T.Group()
   picking.name = 'Pointage BVH'
   picking.visible = false
   scene.add(picking)
   const sectors = []
   for (const surface of surfaces) {
-    const parts = splitSurface(surface, 2, grid, morph)
+    const parts = splitSurface(surface, 2, grid, morph, features)
     if (!parts.length) continue
     // Le pointage et la protection de la caméra gardent la surface complète.
     picking.add(surface)
@@ -91,6 +94,13 @@ export function installSectors(scene, surfaces, grid, morph) {
       scene.add(part)
       sectors.push(part)
     }
+  }
+  if (features) {
+    for (const part of features.parts) {
+      scene.add(part)
+      sectors.push(part)
+    }
+    features.landIds = features.waterIds = null
   }
   return sectors
 }
@@ -108,6 +118,7 @@ export function updateSectors(land, camera, refreshShadows, height) {
   if (land.lod) {
     view.multiplyMatrices(camera.matrixWorldInverse, land.scene.matrixWorld)
     const focal = height * camera.projectionMatrix.elements[5] / 2
+    if (land.featureMask?.update(view, focal, land.scene.scale.y)) changed = true
     const stats = land.lod
     const now = performance.now()
     const dt = stats.moving ? Math.min(60, now - land.lastMorph) : 0
@@ -130,6 +141,10 @@ export function updateSectors(land, camera, refreshShadows, height) {
     refreshShadows ||= changed
   }
   for (const part of land.sectors) {
+    if (part.featureRegion && !!part.featureFar !== part.featureRegion.far) {
+      part.visible = false
+      continue
+    }
     // Lorsque les cascades sont recalculées, Three teste les objets contre
     // chaque caméra d'ombre, y compris les crêtes situées derrière l'observateur.
     part.visible = (refreshShadows && part.castShadow) || frustum.intersectsBox(part.geometry.boundingBox)

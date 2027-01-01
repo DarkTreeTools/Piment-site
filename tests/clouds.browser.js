@@ -84,7 +84,7 @@ export async function cloudRegression() {
     gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
     check(gl.getError() === gl.NO_ERROR && !gl.isContextLost(), name + ' WebGL error')
     frames[name] = crypto.subtle.digest('SHA-256', pixels)
-    if (land.lod) lod[name] = { ...land.lod }
+    if (land.lod) lod[name] = { ...land.lod, sdf: land.featureMask && { ...land.featureMask.stats } }
     if (u.cloudAmount.value) {
       check(cloudTarget, 'Cloud buffer not rendered')
       const { width, height } = cloudTarget
@@ -158,6 +158,10 @@ export async function cloudRegression() {
     check(!u.highShadow.value && !u.shadowPlane.value.w, 'Night shadows')
     $('fadeWidth').value = 1
     capture('narrow')
+    if (land.featureMask) {
+      state.zoom = 24
+      capture('near')
+    }
   } finally {
     delete performance.now
     r.setRenderTarget = setTarget

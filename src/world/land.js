@@ -25,6 +25,7 @@ import { groundMaterial } from '../engine/ground.js'
 import { indexSurface } from '../engine/surface-bvh.js'
 import { installSectors } from '../engine/sectors.js'
 import { createMorphBatch } from '../engine/terrain-morph.js'
+import { prepareFeatureMask } from '../engine/feature-mask.js'
 import { createFeatureIndex } from './feature-index.js'
 import { terrainGrid, createElevation, createDetailGrid, surfaceQueries, classification } from './terrain-source.js'
 import { prepareProfiles } from './terrain-profiles.js'
@@ -1252,9 +1253,18 @@ async function buildLand(
   contactsDone()
   const sectorsDone = timing.begin('Découpage spatial du terrain et de l’eau')
   const mode = new URLSearchParams(location.search).get('terrain')
-  const morph = mode === 'morph' ? createMorphBatch(scene, hd) : null
+  const morph = mode === 'morph' || mode === 'sdf' ? createMorphBatch(scene, hd) : null
+  let featureMask = null
+  if (mode === 'sdf') {
+    try {
+      featureMask = await prepareFeatureMask(hd, water, grid, ink, signal)
+    } catch (error) {
+      signal.throwIfAborted()
+      logIncident('Masques SDF', error)
+    }
+  }
   const lod = !!morph || mode === 'lod'
-  const sectors = installSectors(scene, water ? [hd, water] : [hd], lod ? grid : null, morph)
+  const sectors = installSectors(scene, water ? [hd, water] : [hd], lod ? grid : null, morph, featureMask)
   sectorsDone()
 
   const { treeAt, waterAt, classAt } = source
@@ -1269,6 +1279,7 @@ async function buildLand(
     ground: hd,
     sectors,
     morph,
+    featureMask,
     lod: lod ? { saved: 0, nodes: 0, maxError: 0, moving: 0 } : null,
     buildMs,
     landscapeMs: performance.now() - landscapeStart,

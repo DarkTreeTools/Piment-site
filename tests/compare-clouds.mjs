@@ -46,6 +46,11 @@ assert.equal(b.panel, b.day, 'Opening diagnostics changed the image')
 assert.equal(b.disabled, b.clear, 'Disabling clouds did not restore the clear image')
 assert.equal(b.restored, b.day, 'Hiding diagnostics did not restore clouds')
 if (lod) {
+  if (current.lod.day.sdf) {
+    const far = current.lod.day.sdf, near = current.lod.near.sdf
+    assert.ok(far.roads > 0 && far.banks > 0 && far.saved > 0)
+    assert.ok(near.roads < far.roads && near.banks < far.banks)
+  }
   assert.ok(current.lod.day.saved > 0, 'No reduction on test route')
   for (const stats of Object.values(current.lod)) assert.ok(stats.maxError <= .48)
   assert.equal(current.atlas.restored, baseline.atlas.day)
