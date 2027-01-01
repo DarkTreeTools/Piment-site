@@ -224,6 +224,8 @@ function noise() {
 // Prolonger les altitudes au-delà du bord sans charger de nouvelles tuiles.
 // Une moyenne locale laisse les crêtes émerger et évite de copier chaque ravin.
 function cloudRelief(land) {
+  // Keep uplift independent of camera-dependent mesh resolution.
+  const sample = land.source?.sample ?? land.hd.userData.sample
   const n = 128,
     width = 2.4 * world.span
   let a = new Float32Array(n * n),
@@ -231,7 +233,7 @@ function cloudRelief(land) {
   for (let i = 0; i < a.length; i++) {
     const x = (((i % n) + 0.5) / n - 0.5) * width,
       z = ((Math.floor(i / n) + 0.5) / n - 0.5) * width
-    const y = land.hd.userData.sample(x, z)
+    const y = sample(x, z)
     a[i] = Number.isFinite(y) ? Math.max(0, y) : -1
   }
   for (let pass = 0; pass < 18; pass++) {

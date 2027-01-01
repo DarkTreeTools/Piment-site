@@ -531,7 +531,6 @@ async function buildLand(
     const { cols, rows } = grid
     const N = cols * rows
     const { zGrid, mask } = createDetailGrid(grid, elevation, estimated, coverMap)
-    tiles.clear()
     const fields = await prepareProfiles({
       frame, grid, zGrid, mask, waterTypes, timing, shoreJob, signal, mappedTiles, shoreCanvas,
       network, template, urban, completeTiles, lookupBridges, vectors, pits, factor, valid, features,
@@ -1018,11 +1017,13 @@ async function buildLand(
     network,
     metre,
     factor,
-    local || missing ? null : (x, z) => sampleMetres((x / mapWidth + 0.5) * nx, (z / mapDepth + 0.5) * nz),
+    local || missing ? null : (x, z) => elevation.sampleMetres((x / mapWidth + 0.5) * nx, (z / mapDepth + 0.5) * nz),
     unit / 256,
     ink,
     streetClear,
   )
+  // Waterfall detection is the last consumer of the ungraded DEM.
+  tiles.clear()
   function nearFall(p) {
     return scenery.falls.some(a => Math.hypot(p.x - a.x, p.z - a.z) < 0.085)
   }
