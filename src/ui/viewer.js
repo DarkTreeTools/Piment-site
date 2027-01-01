@@ -507,6 +507,7 @@ function drawView() {
   if (updateSectors(state.detailSpec?.land, state.C, state.R.shadowMap.needsUpdate, state.R.domElement.height)) {
     invalidateHorizons()
     state.R.shadowMap.needsUpdate = true
+    if (state.detailSpec.land.lod?.moving) queueDraw()
   }
   profiler.filterSectors()
   const proj = new T.Matrix4().multiplyMatrices(state.C.projectionMatrix, state.C.matrixWorldInverse),

@@ -28,8 +28,17 @@ for (const view of views) {
 }
 assert.equal(new Set(views.slice(0, 6).map(key => b[key])).size, 6, 'Missing coverage or shadow response')
 assert.notEqual(b.oblique, b.wind, 'No cloud movement')
-assert.equal(b.wind, b.paused, 'Pause changed the image')
-assert.equal(b.wind, b.calm, 'Wind at zero changed the image')
+// During a zoom the ground keeps morphing even when the wind stops.
+// Check the cloud pass itself until the terrain settles.
+const animation = current.lod?.transition ? current.atlas : b
+assert.equal(animation.wind, animation.paused, 'Pause changed the clouds')
+assert.equal(animation.wind, animation.calm, 'Wind at zero changed the clouds')
+if (current.lod?.transition) {
+  assert.ok(current.lod.transition.moving > 0)
+  assert.equal(current.atlas.transition, baseline.atlas.oblique)
+  assert.notEqual(b.oblique, b.transition, 'No change during terrain interpolation')
+  assert.notEqual(current.atlas.calm, current.atlas.resumed)
+}
 assert.notEqual(b.calm, b.resumed, 'Wind did not resume')
 assert.notEqual(b.night, b.resumed, 'No night response')
 assert.notEqual(b.night, b.narrow, 'No response to fade width')

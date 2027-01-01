@@ -24,6 +24,7 @@ import { paintShoals, shelfRange } from './shoals.js'
 import { groundMaterial } from '../engine/ground.js'
 import { indexSurface } from '../engine/surface-bvh.js'
 import { installSectors } from '../engine/sectors.js'
+import { createMorphBatch } from '../engine/terrain-morph.js'
 import { createFeatureIndex } from './feature-index.js'
 import { terrainGrid, createElevation, createDetailGrid, surfaceQueries, classification } from './terrain-source.js'
 import { prepareProfiles } from './terrain-profiles.js'
@@ -1250,8 +1251,10 @@ async function buildLand(
   bakeContacts()
   contactsDone()
   const sectorsDone = timing.begin('Découpage spatial du terrain et de l’eau')
-  const lod = new URLSearchParams(location.search).get('terrain') === 'lod'
-  const sectors = installSectors(scene, water ? [hd, water] : [hd], lod ? grid : null)
+  const mode = new URLSearchParams(location.search).get('terrain')
+  const morph = mode === 'morph' ? createMorphBatch(scene, hd) : null
+  const lod = !!morph || mode === 'lod'
+  const sectors = installSectors(scene, water ? [hd, water] : [hd], lod ? grid : null, morph)
   sectorsDone()
 
   const { treeAt, waterAt, classAt } = source
@@ -1265,7 +1268,8 @@ async function buildLand(
     hd,
     ground: hd,
     sectors,
-    lod: lod ? { saved: 0, nodes: 0, maxError: 0 } : null,
+    morph,
+    lod: lod ? { saved: 0, nodes: 0, maxError: 0, moving: 0 } : null,
     buildMs,
     landscapeMs: performance.now() - landscapeStart,
     gridStep: grid.step,

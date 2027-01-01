@@ -1,6 +1,6 @@
 // Each sector owns complete dry cells. Keep all boundary vertices even at
 // maximum reduction, so different depths can meet without skirts or cracks.
-export function terrainPyramid(attributes, fine, grid) {
+export function terrainPyramid(attributes, fine, grid, morph = false) {
   const { position: pos, color, soilFinish } = attributes
   const { cols, rows, mapWidth, mapDepth } = grid
   const cells = new Map()
@@ -63,7 +63,7 @@ export function terrainPyramid(attributes, fine, grid) {
       fan: Uint32Array.from(fan), fine: n === 4 ? Uint32Array.from(original) : null,
       error: hi - lo, n, x: p[3 * centre], z: p[3 * centre + 2],
       y: (top + bottom) / 2, halfHeight: (top - bottom) / 2,
-      children: [], coarse: false,
+      children: [], coarse: false, phase: 1, ids: morph ? ids : null,
     }
   }
   function visit(x, z, n, branch) {

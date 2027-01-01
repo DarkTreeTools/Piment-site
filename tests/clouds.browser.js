@@ -131,6 +131,12 @@ export async function cloudRegression() {
     state.zoom = 1.6
     setRelief(2)
     capture('oblique')
+    if (land.morph) {
+      check(land.lod.moving > 0, 'Camera change did not exercise morphing')
+      now += 45
+      capture('transition')
+      check(land.lod.moving > 0, 'Transition ended before its midpoint')
+    }
     $('cloudToggle').click()
     now += 200
     capture('wind')

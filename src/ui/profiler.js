@@ -241,7 +241,7 @@ export function createProfiler(queueDraw) {
     for(const name of ['terrain','roads','waterTris','plantsTris','triangles','calls','shadowsCalls'])
       put(name,number.format(row[name]))
     put('tiles',row.landTiles+' / '+row.wetTiles)
-    put('lod',currentLand?.lod ? number.format(row.nodes) : 'Désactivé')
+    put('lod',currentLand?.lod ? number.format(row.nodes) + (row.moving ? ' · ' + row.moving + ' en transition' : '') : 'Désactivé')
     put('saved',currentLand?.lod ? number.format(row.saved) : '—')
     put('error',currentLand?.lod ? row.maxError.toFixed(2)+' px' : '—')
     put('resolution',row.width+' × '+row.height+' · scène')
@@ -310,7 +310,7 @@ export function createProfiler(queueDraw) {
       row.calls=r.info.render.calls
       row.triangles=r.info.render.triangles
       row.landTiles=terrainTiles.size
-      Object.assign(row,land?.lod ?? {nodes:0,saved:0,maxError:0})
+      Object.assign(row,land?.lod ?? {nodes:0,saved:0,maxError:0,moving:0})
       row.wetTiles=waterTiles.size
       row.width=r.domElement.width
       row.height=r.domElement.height

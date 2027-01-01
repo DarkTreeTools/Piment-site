@@ -3,7 +3,7 @@ import { sectorLOD } from './terrain-lod.js'
 
 // Un triangle appartient à un seul secteur. Les sommets et les normales restent
 // partagés, y compris sur les coutures, les chaussées et les rives.
-export function splitSurface(source, step = 2, grid = null) {
+export function splitSurface(source, step = 2, grid = null, morph = null) {
   const dryCount = grid ? source.userData.dryCount || 0 : 0
   const geometry = source.geometry
   const position = geometry.attributes.position
@@ -70,19 +70,19 @@ export function splitSurface(source, step = 2, grid = null) {
   for (const mesh of meshes) {
     const g = mesh.geometry
     g.boundingSphere = g.boundingBox.getBoundingSphere(new T.Sphere())
-    if (mesh.userData.dryCount) mesh.terrainLOD = sectorLOD(g, mesh.userData.dryCount, grid)
+    if (mesh.userData.dryCount) mesh.terrainLOD = sectorLOD(g, mesh.userData.dryCount, grid, morph)
   }
   return meshes
 }
 
-export function installSectors(scene, surfaces, grid) {
+export function installSectors(scene, surfaces, grid, morph) {
   const picking = new T.Group()
   picking.name = 'Pointage BVH'
   picking.visible = false
   scene.add(picking)
   const sectors = []
   for (const surface of surfaces) {
-    const parts = splitSurface(surface, 2, grid)
+    const parts = splitSurface(surface, 2, grid, morph)
     if (!parts.length) continue
     // Le pointage et la protection de la caméra gardent la surface complète.
     picking.add(surface)
@@ -109,14 +109,23 @@ export function updateSectors(land, camera, refreshShadows, height) {
     view.multiplyMatrices(camera.matrixWorldInverse, land.scene.matrixWorld)
     const focal = height * camera.projectionMatrix.elements[5] / 2
     const stats = land.lod
-    stats.nodes = stats.saved = stats.maxError = 0
+    const now = performance.now()
+    const dt = stats.moving ? Math.min(60, now - land.lastMorph) : 0
+    land.lastMorph = now
+    land.morph?.begin()
+    stats.nodes = stats.saved = stats.maxError = stats.moving = 0
     for (const part of land.sectors) {
       const tree = part.terrainLOD
-      if (!tree || !frustum.intersectsBox(part.geometry.boundingBox)) continue
-      if (tree.select(view.elements, land.scene.scale.y, focal, camera.near)) changed = true
+      if (!tree || (!tree.stats.moving && !frustum.intersectsBox(part.geometry.boundingBox))) continue
+      if (tree.select(view.elements, land.scene.scale.y, focal, camera.near, dt)) changed = true
+      stats.moving += tree.stats.moving
       stats.nodes += tree.stats.nodes
       stats.saved += tree.stats.saved
       stats.maxError = Math.max(stats.maxError, tree.stats.maxError)
+    }
+    if (land.morph) {
+      stats.saved -= land.morph.finish()
+      changed ||= stats.moving > 0
     }
     refreshShadows ||= changed
   }
