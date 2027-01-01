@@ -107,7 +107,16 @@ export function createGpuMorph(scene, surface, root) {
   const depth = deform(new T.MeshDepthMaterial({ depthPacking:T.RGBADepthPacking }),texture)
   const normals = deform(new T.MeshNormalMaterial({ side:T.DoubleSide,flatShading:true }),texture)
   normals.allowOverride = false
-  material.addEventListener('dispose', () => { texture.dispose(); depth.dispose(); normals.dispose() })
+  let wire
+  const wireframe = base => {
+    if (!wire) {
+      wire = base.clone()
+      wire.onBeforeCompile = base.onBeforeCompile
+      deform(wire, texture)
+    }
+    return wire
+  }
+  material.addEventListener('dispose', () => { texture.dispose(); depth.dispose(); normals.dispose(); wire?.dispose() })
   for (const group of groups.values()) {
     const { nodes, template } = group
     const geometry = new T.InstancedBufferGeometry()
@@ -137,6 +146,7 @@ export function createGpuMorph(scene, surface, root) {
     mesh.visible = mesh.frustumCulled = false
     mesh.renderOrder = surface.renderOrder
     mesh.customDepthMaterial = depth
+    mesh.terrainWireframe = wireframe
     scene.add(mesh)
     delete group.nodes
   }

@@ -112,6 +112,8 @@ p{font-size:11px;margin:6px 0 0;color:#b4c9ca}
 <h4>Vue principale · triangles</h4><div id="mainStats"></div>
 <h4>Ensemble des passes</h4><div id="all"></div>
 <h4 id="resolution">Scène</h4><div id="memory"></div>
+<h4>Géométrie</h4>
+<label title="Triangles du terrain, des routes et de l’eau"><input type="checkbox" id="wire">Maillage · sol et rivières</label>
 <h4>Isoler les coûts</h4>
 <div class="grid">${Object.entries({...categories, continuous:'Continu'}).map(([k,v])=>`<label><input type="checkbox" id="${k}" ${k==='continuous'?'':'checked'}>${v}</label>`).join('')}</div>
 <footer><button id="clear">Réinitialiser</button><button id="export">Exporter CSV</button></footer>
@@ -203,11 +205,16 @@ export function createProfiler(queueDraw) {
   })
   document.addEventListener('visibilitychange',()=>{reset();if(!document.hidden)queueDraw()})
   r.domElement.addEventListener('webglcontextrestored',()=>{timer=makeTimer(gl);refresh()})
-  root.addEventListener('change',refresh)
+  root.addEventListener('change',event=>{
+    if(event.target!==$('wire'))return refresh()
+    reset()
+    queueDraw()
+  })
   $('clear').onclick=()=>{
     saved.length=0
     for(const k of Object.keys(categories))$(k).checked=true
     $('continuous').checked=false
+    $('wire').checked=false
     refresh()
   }
   $('export').onclick=()=>{
@@ -253,13 +260,24 @@ export function createProfiler(queueDraw) {
     put('geo',mib(memory.buffers))
     put('tex',mib(memory.textures))
     put('units',samplers)
-    put('hint',!currentLand?'Importer un GPX pour mesurer le terrain.':row.mode!=='Continu'?'Au repos, la vue est fixe ou limitée à environ 15 i/s. Cocher Continu pour mesurer sans cette limite.':'120 dernières images · CSV des 3 600 dernières. H rétablit le rendu normal.')
+    put('hint',row.wire?'Maillage actif · les mesures incluent le tracé des arêtes.':!currentLand?'Importer un GPX pour mesurer le terrain.':row.mode!=='Continu'?'Au repos, la vue est fixe ou limitée à environ 15 i/s. Cocher Continu pour mesurer sans cette limite.':'120 dernières images · CSV des 3 600 dernières. H rétablit le rendu normal.')
     lastUI=now
   }
 
   // Compter les commandes réellement soumises. Les passes normales, ombres et effets
   // contribuent au total, mais pas à la ventilation de la vue principale.
   const direct=r.renderBufferDirect
+  // Draw the same index range while the sector's visible prefix is active.
+  // The depth bias is in clip space and never changes the depth buffer.
+  function lines(color){
+    const mat=new T.MeshBasicMaterial({color,wireframe:true,depthWrite:false,fog:false})
+    mat.onBeforeCompile=shader=>{
+      shader.vertexShader=shader.vertexShader.replace('#include <project_vertex>',
+        '#include <project_vertex>\ngl_Position.z -= 0.000002 * gl_Position.w;')
+    }
+    return mat
+  }
+  const groundLines=lines(0x152b32), waterLines=lines(0x65faff)
   function count(camera,scene,geometry,material,object,group){
     const info=r.info.render, before=info.triangles, calls=info.calls
     direct.call(r,camera,scene,geometry,material,object,group)
@@ -267,6 +285,13 @@ export function createProfiler(queueDraw) {
     if(camera!==state.C||scene!==state.S||scene.overrideMaterial)return
     const n=info.triangles-before
     if(!n)return
+    if(row.wire && (object.name==='Terrain · secteur'||object.userData.water)){
+      // Both distant SDF passes use the same fan. Outline it just once.
+      if(!material.defines?.FEATURE_BED){
+        const wire=object.userData.water ? waterLines : object.terrainWireframe?.(groundLines) ?? groundLines
+        direct.call(r,camera,scene,geometry,wire,object,group)
+      }
+    }
     if(object.userData.water){row.waterTris+=n;waterTiles.add(object)}
     else if(object.name==='Terrain · secteur'){
       terrainTiles.add(object)
@@ -295,7 +320,7 @@ export function createProfiler(queueDraw) {
       landTiles:0,wetTiles:0,calls:0,triangles:0,shadowsCalls:0,meshMs:land?.buildMs,landMs:land?.landscapeMs,
       stepX:land?.gridStep[0],stepZ:land?.gridStep[1],disabled:disabled(),ao:hadAO&&allow('ao'),
       zoom:state.zoom,angle:state.angle,pitch:state.pitch,relief:land?.scene.scale.y,
-      targetX:state.target.x,targetY:state.target.y,targetZ:state.target.z}
+      targetX:state.target.x,targetY:state.target.y,targetZ:state.target.z,wire:$('wire').checked}
     terrainTiles.clear()
     waterTiles.clear()
     const timed=timer.begin(row)
