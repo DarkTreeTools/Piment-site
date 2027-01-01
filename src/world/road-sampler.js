@@ -1,3 +1,4 @@
+import { roadRuns, runSize, distanceSquared, roadSearchLimit } from './road-runs.js'
 import { roadEnvelope, roadReach } from './bends.js'
 // Indexe les segments puis échantillonne distance et hauteur pour la découpe.
 export function buildRoadSampler({
@@ -144,6 +145,7 @@ export function buildRoadSampler({
   function smoothArc(t) {
     return t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t)
   }
+  const influence2 = Math.max((1.85 * halfWidth) ** 2, radius * radius * 1.6)
   function query(x, z, level) {
     let weight = 0,
       total = 0
@@ -162,7 +164,20 @@ export function buildRoadSampler({
       nearest = null,
       alongRoad = 0
 
-    for (let s of fine[level].get(bucketKey(Math.floor(x / bucketSize), Math.floor(z / bucketSize))) || []) {
+    const segments = fine[level].get(bucketKey(Math.floor(x / bucketSize), Math.floor(z / bucketSize))) || []
+    const runs = roadRuns(segments)
+    // Keep every possible shoulder contributor and second branch, even
+    // when the closest segment alone would allow a tighter bound.
+    const limit = runs ? roadSearchLimit(runs, x, z, influence2) : Infinity
+    for (let j = 0; j < segments.length; j++) {
+      if (runs && j % runSize === 0) {
+        const run = runs[j / runSize]
+        if (distanceSquared(run, x, z) > limit * run.width2) {
+          j += runSize - 1
+          continue
+        }
+      }
+      const s = segments[j]
       if (x < s.x0 || x > s.x1 || z < s.z0 || z > s.z1) continue
       let u = x - s.a.x,
         v = z - s.a.z,

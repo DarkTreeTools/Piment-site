@@ -1,3 +1,4 @@
+import { roadRuns, runSize, distanceSquared } from './road-runs.js'
 import { fitRoadBends } from './bends.js'
 import { roads as roadConfig } from '../config.js'
 // Calcule les largeurs en courbe et raccorde les altitudes aux intersections.
@@ -62,6 +63,7 @@ export function fitRoadProfiles({
   if (auditWidth.invalid) console.warn('Largeurs de route corrigées', auditWidth)
   // Detect where exaggerated road footprints meet, including arms of the
   // same hairpin. Work in map space before the terrain is triangulated.
+  const reach2 = (4 * halfWidth * (symbolScale + 1e-7)) ** 2
   for (let arr of network.paths) {
     if (network.decks.includes(arr)) continue
     for (let i = 0; i < arr.length; i++) {
@@ -82,8 +84,16 @@ export function fitRoadProfiles({
         p.shared = -1.35 * half
       let sum = p.y,
         weight = 1
-      for (let s of bins[0].get(bucketKey(Math.floor(p.x / bucketSize), Math.floor(p.z / bucketSize))) ||
-        []) {
+      const segments = bins[0].get(bucketKey(Math.floor(p.x / bucketSize), Math.floor(p.z / bucketSize))) || []
+      const runs = roadRuns(segments)
+      // The exact interaction test below is bounded by twice the sum
+      // of the two nominal half-widths, including the arms of hairpins.
+      for (let j = 0; j < segments.length; j++) {
+        if (runs && j % runSize === 0 && distanceSquared(runs[j / runSize], p.x, p.z) > reach2) {
+          j += runSize - 1
+          continue
+        }
+        const s = segments[j]
         let u = p.x - s.a.x,
           v = p.z - s.a.z,
           t = Math.max(0, Math.min(1, (u * s.vx + v * s.vz) / (s.l * s.l)))
