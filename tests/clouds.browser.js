@@ -71,12 +71,35 @@ export async function cloudRegression() {
   let now = 1000
   const gl = r.getContext()
   const frames = {}
+  const atlas = {}, lod = {}
+  const setTarget = r.setRenderTarget
+  let cloudTarget
+  r.setRenderTarget = function (target, ...args) {
+    if (target?.texture === u.cloudImage.value) cloudTarget = target
+    return setTarget.call(this, target, ...args)
+  }
   function capture(name) {
     draw()
     const pixels = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4)
     gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
     check(gl.getError() === gl.NO_ERROR && !gl.isContextLost(), name + ' WebGL error')
     frames[name] = crypto.subtle.digest('SHA-256', pixels)
+    if (land.lod) lod[name] = { ...land.lod }
+    if (u.cloudAmount.value) {
+      check(cloudTarget, 'Cloud buffer not rendered')
+      const { width, height } = cloudTarget
+      const previous = r.getRenderTarget()
+      try {
+        r.setRenderTarget(cloudTarget)
+        const float = cloudTarget.texture.type !== 1009
+        const data = new (float ? Float32Array : Uint8Array)(4 * width * height)
+        gl.readPixels(0, 0, width, height, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, data)
+        check(gl.getError() === gl.NO_ERROR && data.some(Boolean), 'Invalid cloud atlas')
+        atlas[name] = crypto.subtle.digest('SHA-256', data)
+      } finally {
+        r.setRenderTarget(previous)
+      }
+    }
   }
   performance.now = () => now
   try {
@@ -131,8 +154,11 @@ export async function cloudRegression() {
     capture('narrow')
   } finally {
     delete performance.now
+    r.setRenderTarget = setTarget
   }
   for (const name in frames)
     frames[name] = Array.from(new Uint8Array(await frames[name]), x => x.toString(16).padStart(2, '0')).join('')
-  return { frames, falls: falls.map(q => q.drop) }
+  for (const name in atlas)
+    atlas[name] = Array.from(new Uint8Array(await atlas[name]), x => x.toString(16).padStart(2, '0')).join('')
+  return { frames, atlas, lod, falls: falls.map(q => q.drop) }
 }

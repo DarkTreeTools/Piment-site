@@ -6,7 +6,7 @@ import { contour } from '../world/contour.js'
 import { bankField, updateBank } from '../engine/bank.js'
 import { updateClouds } from '../engine/clouds.js'
 import { T, V, PI, cos, sin, tau } from '../engine/math.js'
-import { updateHorizons } from '../engine/gtao.js'
+import { updateHorizons, invalidateHorizons } from '../engine/gtao.js'
 import { createRenderer } from '../engine/hdr.js'
 import { updateRoad } from '../engine/route-overlay.js'
 import { shadows, world } from '../config.js'
@@ -504,7 +504,10 @@ function drawView() {
   }
   state.C.updateMatrixWorld()
   refreshClouds()
-  updateSectors(state.detailSpec?.land, state.C, state.R.shadowMap.needsUpdate)
+  if (updateSectors(state.detailSpec?.land, state.C, state.R.shadowMap.needsUpdate, state.R.domElement.height)) {
+    invalidateHorizons()
+    state.R.shadowMap.needsUpdate = true
+  }
   profiler.filterSectors()
   const proj = new T.Matrix4().multiplyMatrices(state.C.projectionMatrix, state.C.matrixWorldInverse),
     v = new V()

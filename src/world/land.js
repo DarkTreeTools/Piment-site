@@ -885,6 +885,7 @@ async function buildLand(
             indices[used++] = e
           }
       }
+    const dryCount = used
     vectors.clear()
     let g = new T.BufferGeometry()
     if (shoreIndices.length) {
@@ -930,6 +931,7 @@ async function buildLand(
     naturalMaterial(mat, habitatIds, nx, nz, mapWidth, mapDepth, landColors)
     hd = new T.Mesh(g, paving ? paving.materials(mat) : mat)
     hd.userData.hd = true
+    hd.userData.dryCount = dryCount
     hd.userData.habitatIds = habitatIds
     scene.add(hd)
     hd.userData.surface = true
@@ -1248,7 +1250,8 @@ async function buildLand(
   bakeContacts()
   contactsDone()
   const sectorsDone = timing.begin('Découpage spatial du terrain et de l’eau')
-  const sectors = installSectors(scene, water ? [hd, water] : [hd])
+  const lod = new URLSearchParams(location.search).get('terrain') === 'lod'
+  const sectors = installSectors(scene, water ? [hd, water] : [hd], lod ? grid : null)
   sectorsDone()
 
   const { treeAt, waterAt, classAt } = source
@@ -1262,6 +1265,7 @@ async function buildLand(
     hd,
     ground: hd,
     sectors,
+    lod: lod ? { saved: 0, nodes: 0, maxError: 0 } : null,
     buildMs,
     landscapeMs: performance.now() - landscapeStart,
     gridStep: grid.step,
