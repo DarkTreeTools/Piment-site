@@ -114,6 +114,13 @@ p{font-size:11px;margin:6px 0 0;color:#b4c9ca}
 <h4 id="resolution">Scène</h4><div id="memory"></div>
 <h4>Géométrie</h4>
 <label title="Triangles du terrain, des routes et de l’eau"><input type="checkbox" id="wire">Maillage · sol et rivières</label>
+<div id="levels" hidden>
+<p id="lodHint"></p>
+<div class="grid" id="palette">
+<span>□ Détail <b id="tile0"></b></span><span style="color:#65faff">◼ Eau détaillée</span>
+<span style="color:#39ed78">◼ 4 × 4 <output id="tile4"></output></span><span style="color:#ff9b23">◼ 8 × 8 <output id="tile8"></output></span>
+<span style="color:#b187ff">◼ 16 × 16 <output id="tile16"></output></span><span style="color:#ff5097">◼ Morph. <output id="tile-1"></output></span>
+</div></div>
 <h4>Isoler les coûts</h4>
 <div class="grid">${Object.entries({...categories, continuous:'Continu'}).map(([k,v])=>`<label><input type="checkbox" id="${k}" ${k==='continuous'?'':'checked'}>${v}</label>`).join('')}</div>
 <footer><button id="clear">Réinitialiser</button><button id="export">Exporter CSV</button></footer>
@@ -229,6 +236,13 @@ export function createProfiler(queueDraw) {
     setTimeout(()=>URL.revokeObjectURL(url),5000)
   }
   function update(now){
+    $('levels').hidden=!row.wire
+    if(row.wire){
+      const unified=!!currentLand?.featureMask?.select
+      $('palette').hidden=!unified
+      put('lodHint',!currentLand?'Importer un parcours.':!unified?'Quadtree unifié inactif · ouvrir avec ?terrain=unified avant l’import.':
+        row.lod4+row.lod8+row.lod16+row.transition===0?'Détail intégral · dézoomer pour voir les niveaux.':'Tuiles par niveau · côté en cellules')
+    }
     const dt=history.map(h=>h.interval).filter(Number.isFinite)
     const mean=values=>values.reduce((a,b)=>a+b,0)/values.length
     const avg=mean(dt)
@@ -278,6 +292,8 @@ export function createProfiler(queueDraw) {
     return mat
   }
   const groundLines=lines(0x152b32), waterLines=lines(0x65faff)
+  const levels={4:lines(0x39ed78),8:lines(0xff9b23),16:lines(0xb187ff)}
+  const transition=lines(0xff5097)
   function count(camera,scene,geometry,material,object,group){
     const info=r.info.render, before=info.triangles, calls=info.calls
     direct.call(r,camera,scene,geometry,material,object,group)
@@ -288,8 +304,17 @@ export function createProfiler(queueDraw) {
     if(row.wire && (object.name==='Terrain · secteur'||object.userData.water)){
       // Both distant SDF passes use the same fan. Outline it just once.
       if(!material.defines?.FEATURE_BED){
-        const wire=object.userData.water ? waterLines : object.terrainWireframe?.(groundLines) ?? groundLines
-        direct.call(r,camera,scene,geometry,wire,object,group)
+        const fine=object.userData.water ? waterLines : groundLines
+        if(object.debugLevels){
+          object.debugLevels((side,start,count)=>{
+            if(side) row['lod'+side]+=count/3
+            direct.call(r,camera,scene,geometry,levels[side]??fine,object,{start,count})
+          })
+        }else{
+          const base=object.terrainTransition ? transition : fine
+          if(object.terrainTransition)row.transition+=n
+          direct.call(r,camera,scene,geometry,object.terrainWireframe?.(base)??base,object,group)
+        }
       }
     }
     if(object.userData.water){row.waterTris+=n;waterTiles.add(object)}
@@ -320,7 +345,8 @@ export function createProfiler(queueDraw) {
       landTiles:0,wetTiles:0,calls:0,triangles:0,shadowsCalls:0,meshMs:land?.buildMs,landMs:land?.landscapeMs,
       stepX:land?.gridStep[0],stepZ:land?.gridStep[1],disabled:disabled(),ao:hadAO&&allow('ao'),
       zoom:state.zoom,angle:state.angle,pitch:state.pitch,relief:land?.scene.scale.y,
-      targetX:state.target.x,targetY:state.target.y,targetZ:state.target.z,wire:$('wire').checked}
+      targetX:state.target.x,targetY:state.target.y,targetZ:state.target.z,wire:$('wire').checked,
+      lod4:0,lod8:0,lod16:0,transition:0}
     terrainTiles.clear()
     waterTiles.clear()
     const timed=timer.begin(row)
@@ -374,5 +400,42 @@ export function createProfiler(queueDraw) {
     if(now-lastUI>250)update(now)
     if(continuous)queueDraw()
   }
-  return {allow,measure,filterSectors}
+  function drawTiles(ctx,project){
+    const land=state.detailSpec?.land
+    if(main.hidden || !$('wire').checked || !land?.featureMask?.debugTiles)return
+    const {grid,zGrid}=land.source
+    const {cols,rows,mapWidth,mapDepth}=grid
+    const paths={}, totals={0:0,4:0,8:0,16:0,'-1':0}, pos=new T.Vector3()
+    const palette={0:'#e1edf2',4:'#39ed78',8:'#ff9b23',16:'#b187ff','-1':'#ff5097'}
+    function point(x,z){
+      return project(pos.set((x/(cols-1)-.5)*mapWidth,zGrid[z*cols+x],(z/(rows-1)-.5)*mapDepth))
+    }
+    land.featureMask.debugTiles((x,z,n,level)=>{
+      const right=Math.min(cols-1,x+n), bottom=Math.min(rows-1,z+n)
+      totals[level]++
+      const path=paths[level]??=new Path2D()
+      let last=false
+      function link(i,j){
+        const v=point(i,j)
+        if(v.z < -1 || v.z > 1){last=false;return}
+        if(last)path.lineTo(v.x,v.y)
+        else path.moveTo(v.x,v.y)
+        last=true
+      }
+      for(let i=x;i<right;i++)link(i,z)
+      for(let j=z;j<bottom;j++)link(right,j)
+      for(let i=right;i>x;i--)link(i,bottom)
+      for(let j=bottom;j>=z;j--)link(x,j)
+    })
+    for(const [level,count] of Object.entries(totals))put('tile'+level,number.format(count))
+    ctx.save()
+    for(const [level,path] of Object.entries(paths)){
+      ctx.globalAlpha=level==='0'?.45:1
+      ctx.lineWidth=level==='0'?1:1.5
+      ctx.strokeStyle=palette[level]
+      ctx.stroke(path)
+    }
+    ctx.restore()
+  }
+  return {allow,measure,filterSectors,drawTiles}
 }

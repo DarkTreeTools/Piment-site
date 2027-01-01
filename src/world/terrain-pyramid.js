@@ -78,13 +78,19 @@ export function terrainPyramid(attributes, fine, grid, morph = false, mixed = nu
     }
     const node = n <= side && patch(x, z, n)
     if (node) {
-      if (mixed) node.batch = mixed.batch(x, z)
+      if (mixed) {
+        node.batch = mixed.batch(x, z)
+        node.cellX = x
+        node.cellZ = z
+      }
       branch.push(node)
       if (node.fine) return
       branch = node.children
     } else if (mixed) {
       const tile = mixed.tile(x, z, n)
       if (!tile) return
+      tile.cellX = x
+      tile.cellZ = z
       branch.push(tile)
       if (n === 4) return
       branch = tile.children

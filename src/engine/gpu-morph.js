@@ -147,6 +147,7 @@ export function createGpuMorph(scene, surface, root) {
     mesh.renderOrder = surface.renderOrder
     mesh.customDepthMaterial = depth
     mesh.terrainWireframe = wireframe
+    mesh.terrainTransition = true
     scene.add(mesh)
     delete group.nodes
   }

@@ -49,6 +49,9 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
       blocks.push(block)
     }
     node.block = block
+    // A selected fan owns an immutable index list, even when its vertices
+    // are shared with other levels. Fine lists intentionally have no level.
+    if (node.fan) node.fan.lodSide = node.n
     // The largest selectable fan spans 16 cells. Use its entire subtree,
     // including cut road and bank vertices, to bound every possible LOD.
     if (node.n <= 16 && !region) {
@@ -110,6 +113,21 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
     part.userData.road = slot > 0 && slot < WATER
     part.renderOrder = (wet ? water : hd).renderOrder
     part.unified = true
+    // Read the packed order, not traversal order (shadow-only lists follow).
+    part.debugLevels = draw => {
+      let start=0, end=0, side=0
+      for (const list of stream.previous) {
+        if (end >= stream.visibleCount) break
+        const next = list.lodSide ?? 0
+        if (next !== side) {
+          if (end > start) draw(side,start,end-start)
+          start=end
+          side=next
+        }
+        end+=list.length
+      }
+      if (end > start) draw(side,start,end-start)
+    }
     // Keep the complete index buffer for cascaded shadows and other cameras.
     part.onBeforeRender = (_, scene, camera) => {
       if (camera === mainCamera) geometry.setDrawRange(0, stream.visibleCount)
@@ -234,5 +252,18 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
     lod.saved = original - submitted / 3
     return changed
   }
-  return { parts, stats, select }
+  // Read the live cut, including blocks reused without another selection.
+  function debugTiles(draw) {
+    function visit(node) {
+      if (node.block?.outside || node.region?.visible === false) return
+      const mixed = node.mixed
+      const fan = mixed ? node.coarse && node.fan : node.phase === 0
+      const moving = !mixed && node.phase > 0 && node.phase < 1
+      if (fan || moving || node.slots || node.fine) {
+        draw(node.cellX, node.cellZ, node.n, moving ? -1 : fan ? node.n : 0)
+      } else for (const child of node.children) visit(child)
+    }
+    visit(root)
+  }
+  return { parts, stats, select, debugTiles }
 }

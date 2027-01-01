@@ -558,6 +558,7 @@ function drawView() {
   if (guides.open && !guides.hidden) drawGuides(state.detailSpec.land, project)
   updateHorizons(state.R, state.S, state.C, state.detailSpec?.land)
   renderMap()
+  profiler.drawTiles(pen,projectIntoView)
   let [mx, my] = project(mapPoint(state.activePoint || state.pts[0]))
   if (v.z >= -1 && v.z <= 1) {
     pen.beginPath()

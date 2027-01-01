@@ -8,6 +8,7 @@ export function createMorphBatch(scene, surface) {
   const material = Array.isArray(surface.material) ? surface.material[0] : surface.material
   const mesh = new T.Mesh(new T.BufferGeometry(), material)
   mesh.name = 'Terrain · secteur'
+  mesh.terrainTransition = true
   mesh.visible = false
   mesh.frustumCulled = false
   mesh.renderOrder = surface.renderOrder
