@@ -181,6 +181,20 @@ export async function cloudRegression() {
       try {
         capture('transition')
         check(refreshed.size === 3, 'Stale shadow cascade during terrain morph')
+        if (unified) {
+          let moving = 0
+          land.scene.traverse(mesh => {
+            if (!mesh.visible || !mesh.terrainTransition || !mesh.geometry.attributes.patchData) return
+            const program = r.properties.get(mesh.material).currentProgram
+            check(program, 'No active terrain morph program')
+            const vertex = gl.getShaderSource(program.vertexShader)
+            const fragment = gl.getShaderSource(program.fragmentShader)
+            check(vertex.includes('#define HAS_NORMAL'), 'Missing normal bias on moving terrain')
+            check(!fragment.includes('#define FLAT_SHADED'), 'Flat lighting on moving terrain')
+            moving++
+          })
+          check(moving > 0, 'No GPU terrain in transition')
+        }
       } finally {
         for (const reset of restore) reset()
       }

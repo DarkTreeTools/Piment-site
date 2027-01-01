@@ -139,6 +139,12 @@ export function createGpuMorph(scene, surface, root) {
       geometry.setAttribute(name+'Weights',new T.Float32BufferAttribute(weights,3))
     }
     geometry.setAttribute('position',new T.Float32BufferAttribute(new Float32Array(template.vertices.length*3),3))
+    // Three chooses HAS_NORMAL and FLAT_SHADED from the geometry before
+    // onBeforeCompile. Without this attribute the shadow normal bias is zero
+    // on moving tiles. The shader replaces both attributes with atlas samples.
+    const normals = new Float32Array(template.vertices.length * 3)
+    for (let i = 1; i < normals.length; i += 3) normals[i] = 1
+    geometry.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
     geometry.setIndex(new T.BufferAttribute(template.indices,1))
     geometry.boundingSphere = new T.Sphere(new T.Vector3(),Infinity)
     const mesh = group.mesh = new T.Mesh(geometry,material)

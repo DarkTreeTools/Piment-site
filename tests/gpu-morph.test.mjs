@@ -67,7 +67,12 @@ test('color, depth and AO use the same vertex deformation and release the shared
 
 test('GPU normals follow the shading mode in both passes', () => {
   const {scene,morph}=sample()
-  for (const mesh of scene.children) assert.equal(mesh.material.flatShading,false)
+  for (const mesh of scene.children) {
+    assert.equal(mesh.material.flatShading, false)
+    const { normal, position } = mesh.geometry.attributes
+    assert.equal(normal.count, position.count)
+    assert.equal(normal.itemSize, 3)
+  }
   morph.normalPass(true)
   for (const mesh of scene.children) assert.equal(mesh.material.flatShading,false)
 })
