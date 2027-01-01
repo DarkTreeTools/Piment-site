@@ -85,8 +85,8 @@ export function installSectors(scene, surfaces, grid, morph, features) {
   scene.add(picking)
   const sectors = []
   for (const surface of surfaces) {
-    const parts = splitSurface(surface, 2, grid, morph, features)
-    if (!parts.length) continue
+    const parts = features?.select ? [] : splitSurface(surface, 2, grid, morph, features)
+    if (!features?.select && !parts.length) continue
     // Le pointage et la protection de la caméra gardent la surface complète.
     picking.add(surface)
     surface.userData.pickOnly = true
@@ -118,14 +118,16 @@ export function updateSectors(land, camera, refreshShadows, height) {
   if (land.lod) {
     view.multiplyMatrices(camera.matrixWorldInverse, land.scene.matrixWorld)
     const focal = height * camera.projectionMatrix.elements[5] / 2
-    if (land.featureMask?.update(view, focal, land.scene.scale.y)) changed = true
+    if (land.featureMask?.update?.(view, focal, land.scene.scale.y)) changed = true
     const stats = land.lod
     const now = performance.now()
     const dt = stats.moving ? Math.min(60, now - land.lastMorph) : 0
     land.lastMorph = now
     land.morph?.begin()
     stats.nodes = stats.saved = stats.maxError = stats.moving = 0
-    for (const part of land.sectors) {
+    if (land.featureMask?.select) {
+      changed = land.featureMask.select(view.elements, land.scene.scale.y, focal, camera.near, dt, stats)
+    } else for (const part of land.sectors) {
       const tree = part.terrainLOD
       if (!tree || (!tree.stats.moving && !frustum.intersectsBox(part.geometry.boundingBox))) continue
       if (tree.select(view.elements, land.scene.scale.y, focal, camera.near, dt)) changed = true
@@ -141,6 +143,10 @@ export function updateSectors(land, camera, refreshShadows, height) {
     refreshShadows ||= changed
   }
   for (const part of land.sectors) {
+    if (part.unified && part.geometry.drawRange.count === 0) {
+      part.visible = false
+      continue
+    }
     if (part.featureRegion && !!part.featureFar !== part.featureRegion.far) {
       part.visible = false
       continue

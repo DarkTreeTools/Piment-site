@@ -1,6 +1,6 @@
 // Each sector owns complete dry cells. Keep all boundary vertices even at
 // maximum reduction, so different depths can meet without skirts or cracks.
-export function terrainPyramid(attributes, fine, grid, morph = false) {
+export function terrainPyramid(attributes, fine, grid, morph = false, mixed = null) {
   const { position: pos, color, soilFinish } = attributes
   const { cols, rows, mapWidth, mapDepth } = grid
   const cells = new Map()
@@ -11,7 +11,7 @@ export function terrainPyramid(attributes, fine, grid, morph = false) {
     const x = Math.round((pos.array[v] / mapWidth + .5) * (cols - 1))
     const z = Math.round((pos.array[v + 2] / mapDepth + .5) * (rows - 1))
     cells.set(z * cols + x, i)
-    roots.add((z - z % side) * cols + x - x % side)
+    if (!mixed) roots.add((z - z % side) * cols + x - x % side)
   }
   const fixed = []
   const forest = []
@@ -76,15 +76,23 @@ export function terrainPyramid(attributes, fine, grid, morph = false) {
         }
       return
     }
-    const node = patch(x, z, n)
+    const node = n <= side && patch(x, z, n)
     if (node) {
+      if (mixed) node.batch = mixed.batch(x, z)
       branch.push(node)
       if (node.fine) return
       branch = node.children
+    } else if (mixed) {
+      const tile = mixed.tile(x, z, n)
+      if (!tile) return
+      branch.push(tile)
+      if (n === 4) return
+      branch = tile.children
     }
     const half = n / 2
     for (const j of [z, z + half]) for (const i of [x, x + half]) visit(i, j, half, branch)
   }
-  for (const key of roots) visit(key % cols, Math.floor(key / cols), side, forest)
+  if (mixed) visit(0, 0, Math.max(4, 2 ** Math.ceil(Math.log2(Math.max(cols - 1, rows - 1)))), forest)
+  else for (const key of roots) visit(key % cols, Math.floor(key / cols), side, forest)
   return { forest, fixed: Uint32Array.from(fixed) }
 }

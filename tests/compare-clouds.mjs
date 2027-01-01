@@ -10,6 +10,10 @@ const current = read(currentPath)
 const { frames: a } = baseline
 const { frames: b } = current
 const lod = !!current.lod?.day
+if (b.farClear) {
+  assert.notEqual(b.farClear, b.farSediment, 'Suspended dye did not affect distant water')
+  assert.equal(current.atlas.farClear, current.atlas.farSediment)
+}
 const views = [
   'day', 'clear', 'half', 'highOnly', 'noShadows', 'contourOnly', 'oblique',
   'wind', 'paused', 'calm', 'resumed', 'night', 'narrow',

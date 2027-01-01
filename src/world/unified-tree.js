@@ -1,0 +1,154 @@
+import { terrainPyramid } from './terrain-pyramid.js'
+
+// Face slots 0..5 keep the original ground material groups. Water uses
+// slot 6. Slots 7..9 reference the shared distant surface.
+export const WATER = 6, ROAD = 7, BANK = 8, RIVER = 9
+
+export function unifiedTree(ground, water, grid, dryCount) {
+  const { cols, rows, mapWidth, mapDepth } = grid
+  const sx = mapWidth / (cols - 1), sz = mapDepth / (rows - 1)
+  const gx = (cols - 1) / 2, gz = (rows - 1) / 2
+  const leaves = new Map(), batches = new Map(), triangles = []
+  const points = [], colors = [], hydro = [], tones = []
+  const key = (x,z) => z * cols + x
+  let original = 0
+  function collect(g, start, count, slot) {
+    const p = g.attributes.position.array, ix = g.index?.array
+    const mask = [0, 2, 6, 14, 0, 0, 1][slot]
+    for (let i = start; i < start + count; i += 3) {
+      const a = ix ? ix[i] : i, b = ix ? ix[i+1] : i+1, c = ix ? ix[i+2] : i+2
+      const x = Math.floor((p[3*a] + p[3*b] + p[3*c]) / (3*sx) + gx)
+      const z = Math.floor((p[3*a+2] + p[3*b+2] + p[3*c+2]) / (3*sz) + gz)
+      const id = key(Math.max(0, Math.min(cols-2, x)) & ~3, Math.max(0, Math.min(rows-2, z)) & ~3)
+      let leaf = leaves.get(id)
+      if (!leaf) {
+        leaf = { slots: [], count: 0, road: false, wet: false, locked: false }
+        leaves.set(id, leaf)
+      }
+      ;(leaf.slots[slot] ??= []).push(a,b,c)
+      leaf.count++
+      original++
+      if (slot === 4 || slot === 5) leaf.locked = true
+      if (!mask) continue
+      if (slot === WATER) leaf.wet = true
+      else leaf.road = true
+      triangles.push(p[3*a]/mapWidth+.5, p[3*a+2]/mapDepth+.5,
+        p[3*b]/mapWidth+.5, p[3*b+2]/mapDepth+.5, p[3*c]/mapWidth+.5, p[3*c+2]/mapDepth+.5, mask)
+    }
+  }
+  if (ground.groups.length) {
+    for (const g of ground.groups) collect(ground, g.start, g.count, g.materialIndex)
+  } else collect(ground, 0, ground.index.count, 0)
+  if (water) collect(water, 0, water.attributes.position.count, WATER)
+
+  function batch(x,z) {
+    const id = key(x & ~127, z & ~127)
+    if (!batches.has(id)) batches.set(id, { x: x & ~127, z: z & ~127, lists: [] })
+    return batches.get(id)
+  }
+  // A single fan crosses material boundaries. Retain all original tile edge
+  // samples so a neighbour can independently return to its full mesh.
+  function support(node, x, z, blocks) {
+    const n = node.n, border = new Map()
+    const coverage = new Float64Array(n*n), corners = new Uint8Array(n*n)
+    const kinds = new Uint8Array(n*n)
+    let nearest = Infinity, centerHeight, tint, wetInfo, wetTone
+    let low = Infinity, high = -Infinity, faces = 0, wet = false
+    for (const block of blocks) {
+      faces += block.count
+      wet ||= block.wet
+      for (let slot = 0; slot < block.slots.length; slot++) {
+        const list = block.slots[slot]
+        if (!list) continue
+        const liquid = slot === WATER
+        const attr = (liquid ? water : ground).attributes, p = attr.position.array
+        if (liquid && !wetInfo) {
+          const k = list[0] * 3
+          wetInfo = attr.hydro.array.slice(k,k+3)
+          wetTone = attr.color.array.slice(k,k+3)
+        }
+        if (!liquid && (!tint || !slot)) tint = attr.color.array.slice(3*list[0],3*list[0]+3)
+        for (let i = 0; i < list.length; i += 3) {
+          const a = list[i]*3, b = list[i+1]*3, c = list[i+2]*3
+          const u = Math.floor((p[a]+p[b]+p[c])/(3*sx)+gx)-x
+          const v = Math.floor((p[a+2]+p[b+2]+p[c+2])/(3*sz)+gz)-z
+          const cell = u + v*n
+          const area = Math.abs((p[b]-p[a])*(p[c+2]-p[a+2])-(p[c]-p[a])*(p[b+2]-p[a+2]))/(2*sx*sz)
+          if (area < 1e-10) continue
+          coverage[cell] += area
+          const kind = liquid ? 1 : 2
+          kinds[cell] |= kind | (slot && !liquid ? 4 : 0)
+          for (let j = i; j < i + 3; j++) {
+            const k = list[j]*3, h = p[k+1]
+            const dx = p[k]/sx+gx-x, dz = p[k+2]/sz+gz-z
+            if (Math.min(dx,n-dx,dz,n-dz) < -.0002) return
+            if (Math.abs(dx-Math.round(dx)) < .0001 && Math.abs(dz-Math.round(dz)) < .0001)
+              corners[cell] |= kind
+            const dist = (dx-n/2)**2 + (dz-n/2)**2
+            if (dist < nearest) { nearest = dist; centerHeight = h }
+            low = Math.min(low,h)
+            high = Math.max(high,h)
+            if (Math.min(dx,n-dx,dz,n-dz) > .0001) continue
+            const id = Math.round(dx*1e5) + 2000001*Math.round(dz*1e5)
+            const old = border.get(id)
+            if (old && Math.abs(old.y-h) > .0001) return
+            if (!old) border.set(id, { x:p[k], y:h, z:p[k+2], angle:Math.atan2(dz-n/2,dx-n/2) })
+          }
+        }
+      }
+    }
+    let roads = 0, banks = 0
+    for (let i=0; i<coverage.length; i++) {
+      if (Math.abs(coverage[i]-1) > .001) return
+      if ((kinds[i]&3) === 3 && corners[i] !== 3) return
+      if (kinds[i]&4) roads++
+      if (kinds[i]&1) banks++
+    }
+    if (nearest > 1e-7 || border.size < n*4 || border.size*(wet ? 2 : 1) >= faces) return
+    const ring = [...border.values()].sort((a,b) => b.angle-a.angle)
+    const start = points.length / 3
+    node.x = (x+n/2-gx)*sx
+    node.z = (z+n/2-gz)*sz
+    node.y = (high+low)/2
+    node.halfHeight = (high-low)/2
+    node.error = high-low
+    node.roads = roads
+    node.banks = banks
+    node.faces = faces
+    node.wet = wet
+    node.fan = new Uint32Array(3*ring.length)
+    for (const q of [{ x:node.x, y:centerHeight, z:node.z }, ...ring]) {
+      points.push(q.x,q.y,q.z)
+      colors.push(...(tint ?? [91,112,62]))
+      tones.push(...(wetTone ?? [0,0,0]))
+      hydro.push(...(wetInfo ?? [0,0,0]))
+    }
+    for (let i=0; i<ring.length; i++)
+      node.fan.set([start,start+i+1,start+1+(i+1)%ring.length],3*i)
+  }
+
+  function tile(x,z,n) {
+    const leaf = n === 4 ? leaves.get(key(x,z)) : null
+    if (n === 4 && !leaf) return null
+    const node = { mixed:true, children:[], n, coarse:false }
+    if (n > 16) return node
+    node.batch = batch(x,z)
+    if (leaf) node.slots = leaf.slots
+    if (x+n >= cols || z+n >= rows) return node
+    const blocks = []
+    let feature = false
+    for (let j=z; j<z+n; j+=4) for (let i=x; i<x+n; i+=4) {
+      const block = leaves.get(key(i,j))
+      if (!block || block.locked) return node
+      blocks.push(block)
+      feature ||= block.road || block.wet
+    }
+    if (feature) support(node,x,z,blocks)
+    return node
+  }
+  const { forest } = terrainPyramid(ground.attributes, ground.index.array.subarray(0,dryCount),
+    grid, true, { tile, batch })
+  return { root:forest[0], batches:[...batches.values()], original, triangles:Float32Array.from(triangles),
+    points:Float32Array.from(points), colors:Uint8Array.from(colors),
+    hydro:Float32Array.from(hydro), tones:Float32Array.from(tones) }
+}

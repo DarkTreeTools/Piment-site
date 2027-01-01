@@ -270,7 +270,7 @@ export function createProfiler(queueDraw) {
     if(object.userData.water){row.waterTris+=n;waterTiles.add(object)}
     else if(object.name==='Terrain · secteur'){
       terrainTiles.add(object)
-      if(group?.materialIndex>0)row.roads+=n
+      if(object.userData.road || group?.materialIndex>0)row.roads+=n
       else row.terrain+=n
     }else if(object.userData.plant)row.plantsTris+=n
     else if(object.name==='Ponts · Piment'||object.name==='Tabliers indépendants')row.roads+=n

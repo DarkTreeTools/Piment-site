@@ -24,9 +24,9 @@ export function rasterFeatures(triangles, width, height) {
 
 // Negative inside. Fractions of a texel seed a truncated chamfer transform.
 // Channels are water, shoulder envelope, painted edge envelope and asphalt.
-export function featurePages(triangles, w, h) {
+export function featurePages(triangles, w, h, layers = 2) {
   const labels = rasterFeatures(triangles, w * 2, h * 2)
-  const n = w * h, result = new Uint8Array(8 * n)
+  const n = w * h, result = new Uint8Array(4 * layers * n)
   const d = new Float32Array(n)
   for (let channel = 0; channel < 4; channel++) {
     const bit = 1 << channel

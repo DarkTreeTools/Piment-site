@@ -26,6 +26,7 @@ import { indexSurface } from '../engine/surface-bvh.js'
 import { installSectors } from '../engine/sectors.js'
 import { createMorphBatch } from '../engine/terrain-morph.js'
 import { prepareFeatureMask } from '../engine/feature-mask.js'
+import { createUnifiedTerrain } from '../engine/unified-terrain.js'
 import { createFeatureIndex } from './feature-index.js'
 import { terrainGrid, createElevation, createDetailGrid, surfaceQueries, classification } from './terrain-source.js'
 import { prepareProfiles } from './terrain-profiles.js'
@@ -1253,9 +1254,16 @@ async function buildLand(
   contactsDone()
   const sectorsDone = timing.begin('Découpage spatial du terrain et de l’eau')
   const mode = new URLSearchParams(location.search).get('terrain')
-  const morph = mode === 'morph' || mode === 'sdf' ? createMorphBatch(scene, hd) : null
+  const morph = ['morph','sdf','unified'].includes(mode) ? createMorphBatch(scene, hd) : null
   let featureMask = null
-  if (mode === 'sdf') {
+  if (mode === 'unified') {
+    try {
+      featureMask = await createUnifiedTerrain(hd, water, grid, ink, signal, morph)
+    } catch (error) {
+      signal.throwIfAborted()
+      logIncident('Quadtree unifié', error)
+    }
+  } else if (mode === 'sdf') {
     try {
       featureMask = await prepareFeatureMask(hd, water, grid, ink, signal)
     } catch (error) {

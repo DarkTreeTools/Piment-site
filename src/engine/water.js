@@ -420,23 +420,36 @@ function waterMaterial(sea = false, waterData = null) {
     s.uniforms.hydroDebug = state.S.userData.hydroDebug ??= { value: false }
     s.uniforms.waterWind = waterWind
     s.vertexShader =
-      'attribute vec3 hydro;varying vec3 waterInfo;varying vec3 lakePos;\n' +
+      'attribute vec3 hydro;varying vec3 vertexHydro;varying vec3 lakePos;\n' +
       replaceShader(
         s.vertexShader,
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nwaterInfo=hydro;lakePos=position;',
+        '#include <begin_vertex>\nvertexHydro=hydro;lakePos=position;',
       )
     s.fragmentShader =
       rippleGLSL +
       'uniform vec3 waterHorizon,waterZenith;uniform vec2 waterWind;\n' +
-      'uniform sampler2D normalTile,currentMap,rapidMask;uniform vec3 waterSun; varying vec3 waterInfo;varying vec3 lakePos;\n' +
+      'uniform sampler2D normalTile,currentMap,rapidMask;uniform vec3 waterSun; varying vec3 vertexHydro;varying vec3 lakePos;\n' +
       replaceShader(
         replaceShader(
           replaceShader(
             s.fragmentShader,
             '#include <color_fragment>',
             `#include <color_fragment>
+ vec3 waterInfo=vertexHydro;
  #ifdef USE_COLOR
+ vec3 shoreTone=vColor.rgb;
+ #ifdef FEATURE_BED
+ vec2 inset=.5/vec2(textureSize(featureField,0).xy);
+ vec2 bedUV=clamp(featureUV*vec2(.5,1.),inset,vec2(.5,1.)-inset);
+ vec4 tonesAt=textureLod(featureField,vec3(bedUV,2.),0.);
+ vec4 bedAt=textureLod(featureField,vec3(bedUV+vec2(.5,0.),2.),0.);
+ if(tonesAt.a>.001 && bedAt.a>.001){
+   shoreTone=tonesAt.rgb/tonesAt.a*vec3(.5,1.,1.);
+   vec3 info=bedAt.rgb*(255./bedAt.a);
+   waterInfo=vec3(floor(info.x/63.+.5),(info.yz-128.)*.01);
+ }
+ #endif
  diffuseColor.rg=diffuse.rg;
  // Map blue-green scattering by hydrographic class. No measured turbidity.
  float riverClass=1.-smoothstep(.15,.55,abs(waterInfo.x-2.));
@@ -458,7 +471,7 @@ function waterMaterial(sea = false, waterData = null) {
  // Shore distance is stored in km. Blend fixed scales, never scale UVs by width.
  float openWater=0.;
  #ifdef USE_COLOR
- openWater=smoothstep(.025,.24,vColor.r);
+ openWater=smoothstep(.025,.24,shoreTone.r);
  #endif
  // Keep the original current speed in model units at both wavelengths.
  bool channel=riverMask>.5;
@@ -501,7 +514,7 @@ function waterMaterial(sea = false, waterData = null) {
  #ifdef USE_COLOR
  // Deep water. Broad channels retain indigo, forest streams lean towards
  // jade, rocky and snow-fed channels towards a clearer glacial turquoise.
- float offshore=max(smoothstep(.035,.48,vColor.r),.84*(1.-vColor.b));
+ float offshore=max(smoothstep(.035,.48,shoreTone.r),.84*(1.-shoreTone.b));
  float cloudVeil=clamp(1.-waterSunlight,0.,1.);
  float tintKey=clamp((flowSample.b*255.-128.)*(1.5/127.),-1.,1.)*riverClass;
  vec3 basin=mix(vec3(.005,.048,.114),vec3(.009,.091,.145),wash);
@@ -514,10 +527,10 @@ function waterMaterial(sea = false, waterData = null) {
  // the surface refracts it and suspended pigment flows over it.
  vec2 bed=waterInfo.yz;
  vec2 under=xz+warp*.65+tilt*.055;
- float stain=vColor.g-.5;
+ float stain=shoreTone.g-.5;
  vec2 swirls=sin(mat2(9.7,-5.1,4.2,10.7)*under+warp.yx*3.+stain*4.);
  float brush=smoothstep(-.73,.73,swirls.x*.34+swirls.y*.19+stain*1.52);
- float shelf=smoothstep(.025,.99,vColor.b+(.32*brush-.16)*vColor.b);
+ float shelf=smoothstep(.025,.99,shoreTone.b+(.32*brush-.16)*shoreTone.b);
  vec3 bottom=mix(vec3(.004,.103,.072),vec3(.028,.362,.269),brush);
  float grass=smoothstep(.42,1.,.54*bed.x+.54*shelf+.42*(1.-brush)-.31*stain);
  vec3 weeds=mix(vec3(.009,.062,.047),vec3(.107,.165,.048),wash);
@@ -534,7 +547,7 @@ function waterMaterial(sea = false, waterData = null) {
  float concentration=dyeLoad*(1.55-.77*dyeLoad)*clamp(1.+.14*swell.x+.10*swell.y,.86,1.1);
  vec3 dyeColor=mix(vec3(.064,.194,.164),vec3(.238,.192,.112),dyeLoad);
  pigment=mix(pigment,dyeColor,concentration);
- pigment*=1.-.14*(1.-smoothstep(0.,.024,vColor.r));
+ pigment*=1.-.14*(1.-smoothstep(0.,.024,shoreTone.r));
  pigment*=waterDay*(1.-.42*cloudVeil);
  outgoingLight*=mix(vec3(.39,.54,.48),vec3(.13,.22,.31),offshore);
  outgoingLight=mix(outgoingLight,pigment,.58+.18*offshore+.17*shelf-.06*riverClass+.16*concentration);
@@ -612,7 +625,7 @@ function waterMaterial(sea = false, waterData = null) {
  float bend=dot(waterView,waveUp-viewMatrix[1].xyz);
  #ifdef USE_COLOR
  // Keep silhouettes anchored at the bank. Shore distance is in kilometres.
- bend*=mix(.42,1.28,smoothstep(0.,.095,vColor.r));
+ bend*=mix(.42,1.28,smoothstep(0.,.095,shoreTone.r));
  #endif
  if(!hydroDebug) gl_FragColor.a=-4.+clamp(bend*12.,-.44,.44);
  #endif`,

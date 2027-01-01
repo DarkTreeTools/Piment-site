@@ -1,9 +1,8 @@
 import { T } from './math.js'
-import { waterMaterial } from './water.js'
 import { replaceShader } from '../shaders.js'
 import { featureProfiles } from '../world/feature-profiles.js'
 
-function generate(triangles, width, height, signal) {
+function generate(triangles, width, height, signal, bed) {
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('../world/feature-pages.worker.js', import.meta.url), { type: 'module' })
@@ -15,7 +14,7 @@ function generate(triangles, width, height, signal) {
     worker.onmessage = e => { close(); resolve(e.data) }
     worker.onerror = e => { close(); reject(new Error(e.message || 'SDF worker')) }
     signal.addEventListener('abort', cancel, { once: true })
-    worker.postMessage({ triangles, width, height }, [triangles.buffer])
+    worker.postMessage({ triangles, width, height, bed }, [triangles.buffer])
   })
 }
 
@@ -53,11 +52,19 @@ export async function prepareFeatureMask(hd, water, grid, ink, signal) {
   const { landIds, waterIds, regions, triangles } =
     featureProfiles(hd.geometry, water?.geometry, grid, hd.userData.dryCount)
   if (!regions.length) return null
+  const { soil, bank, river, width, height } = await featureMaterials(hd, water, grid, ink, triangles, signal)
+  const { mapWidth: w, mapDepth: d, cols, rows } = grid
+  return legacyRegions({ landIds, waterIds, regions, soil, bank, river, width, height, w, d, cols, rows })
+}
+
+export async function featureMaterials(hd, water, grid, ink, triangles, signal) {
   const { mapWidth: w, mapDepth: d, cols, rows } = grid
   const scale = Math.min(4, 2048 / Math.max(cols - 1, rows - 1))
-  const width = Math.round((cols - 1) * scale), height = Math.round((rows - 1) * scale)
-  const data = await generate(triangles, width, height, signal)
-  const texture = new T.DataArrayTexture(data, width, height, 2)
+  const width = 2 * Math.ceil((cols - 1) * scale / 2), height = Math.round((rows - 1) * scale)
+  const attr = water?.geometry.attributes
+  const bed = attr && { positions: attr.position.array, colors: attr.color.array, hydro: attr.hydro.array, span:[w,d] }
+  const data = await generate(triangles, width, height, signal, bed)
+  const texture = new T.DataArrayTexture(data, width, height, bed ? 3 : 2)
   texture.generateMipmaps = true
   texture.minFilter = T.LinearMipmapLinearFilter
   texture.magFilter = T.LinearFilter
@@ -68,7 +75,19 @@ export async function prepareFeatureMask(hd, water, grid, ink, signal) {
     vertexColors: true, side: T.DoubleSide, roughness: .84, flatShading: true,
   }), texture, span, false)
   const bank = maskMaterial(soil.clone(), texture, span, false, true)
-  const river = water && maskMaterial(waterMaterial(false, { ink, w, d }), texture, span, true)
+  let river
+  if (water) {
+    // Reuse the original compile hook, including deck contacts, foam, HDR
+    // and the very same live current texture updated by viewer.renderMap.
+    river = water.material.clone()
+    river.onBeforeCompile = water.material.onBeforeCompile
+    river.defines = { ...water.material.defines, FEATURE_BED: 1 }
+    maskMaterial(river, texture, span, true)
+  }
+  return { soil, bank, river, width, height }
+}
+
+function legacyRegions({ landIds, waterIds, regions, soil, bank, river, width, height, w, d, cols, rows }) {
   const parts = []
   for (const region of regions) {
     const geometry = new T.BufferGeometry()

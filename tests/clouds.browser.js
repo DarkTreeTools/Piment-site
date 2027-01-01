@@ -65,6 +65,18 @@ export async function cloudRegression() {
   check(land.frame.tracks?.length, 'No cloud contour')
   check($('cloudToggle').getAttribute('aria-pressed') === 'false', 'Set reduced motion')
   const panel = $('terrainProfiler')?.shadowRoot
+  const unified = new URLSearchParams(location.search).get('terrain') === 'unified'
+  let farWater
+  if (unified) {
+    check(land.featureMask?.select && land.ink, 'Missing unified river surface')
+    const mat = land.sectors.find(m => m.material.defines?.FEATURE_BED)?.material
+    check(mat, 'No distant water program')
+    const compile = mat.onBeforeCompile
+    mat.onBeforeCompile = function (shader, renderer) {
+      compile.call(this, shader, renderer)
+      farWater = shader.uniforms
+    }
+  }
   panel?.getElementById('close').click()
   const r = state.R
   r.setPixelRatio(.5)
@@ -105,6 +117,25 @@ export async function cloudRegression() {
   try {
     loadRide(parsed, land, true, clock)
     capture('day')
+    if (unified) {
+      check(farWater?.currentMap.value === land.ink, 'Independent current texture')
+      check(farWater.rapidMask.value === (land.ink.userData.foam ?? null), 'Missing foam')
+      // Isolate the distant pass and vary only the live concentration.
+      const nearWater = land.sectors.filter(m => m.userData.water && !m.material.defines?.FEATURE_BED)
+      const masks = nearWater.map(m => m.layers.mask)
+      const pixels = land.ink.image.data, original = pixels.slice()
+      try {
+        for (const m of nearWater) m.layers.disableAll()
+        capture('farClear')
+        for (let i = 3; i < pixels.length; i += 4) pixels[i] = 255
+        land.ink.needsUpdate = true
+        capture('farSediment')
+      } finally {
+        pixels.set(original)
+        land.ink.needsUpdate = true
+        nearWater.forEach((m,i) => { m.layers.mask = masks[i] })
+      }
+    }
     check(u.cloudAmount.value === 1 && u.shadowPlane.value.w > 0 && u.highShadow.value > 0, 'Inactive clouds')
     $('cloudAmount').value = 0
     capture('clear')
@@ -161,6 +192,7 @@ export async function cloudRegression() {
     if (land.featureMask) {
       state.zoom = 24
       capture('near')
+      if (unified) check(farWater.currentMap.value === land.ink, 'Zoom replaced the sediment field')
     }
   } finally {
     delete performance.now
