@@ -44,6 +44,7 @@ export function selectTerrain(forest, sx, sz, m, scale, focal, near, dt, morph, 
   let error = 0, nodes = 0
   stats.moving = 0
   function visit(node, collapse = false, hold = false) {
+    if (node.skipTerrain) return
     if (node.mixed && !node.fan) {
       if (node.slots) emit(node, null)
       else for (const child of node.children) visit(child)
@@ -58,6 +59,7 @@ export function selectTerrain(forest, sx, sz, m, scale, focal, near, dt, morph, 
     const spacing = Math.max(sx, sz) * focal / closest
     const refine = morph ? .4 : .48
     node.coarse = collapse || (pixels <= (node.coarse ? refine : .32) && spacing <= (node.coarse ? 3 : 2.4))
+    if (node.block && (node.coarse || node.phase < 1)) node.block.detailed = false
     if (node.mixed) {
       // One cut of the tree. The mask is a material choice on the selected
       // terrain fan, never a second distance test or an independent mesh LOD.

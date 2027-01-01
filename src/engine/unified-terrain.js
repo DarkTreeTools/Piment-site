@@ -23,11 +23,15 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
   materials[BANK] = mask?.bank
   materials[RIVER] = mask?.river
   const parts = [], streams = [], regions = []
+  // One block owns complete index streams, including off-camera shadow casters.
+  const blocks = []
   function reserve(node, slot, indices) {
     if (!indices?.length) return
     const stream = node.batch.lists[slot] ??= {
       slot, capacity:0, previous:[], next:[], hidden:[], selection:[], bounds:new T.Box3(),
     }
+    stream.block = node.block
+    if (slot < ROAD) node.block.fullSize += indices.length
     stream.capacity += indices.length
     const p = slot >= ROAD ? position : (slot === WATER ? water : hd).geometry.attributes.position
     for (const i of indices) {
@@ -37,11 +41,17 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
     }
   }
   const point = new T.Vector3()
-  function prepare(node, region) {
+  function prepare(node, region, block) {
+    if (!block && node.n <= 128) {
+      block = { root:node, bounds:new T.Box3(), fullSize:0, detailed:false }
+      blocks.push(block)
+    }
+    node.block = block
     // The largest selectable fan spans 16 cells. Use its entire subtree,
     // including cut road and bank vertices, to bound every possible LOD.
     if (node.n <= 16 && !region) {
       region = { bounds:new T.Box3(), visible:true }
+      region.block = block
       regions.push(region)
     }
     node.region = region
@@ -64,9 +74,10 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
         }
       }
     } else if (node.fine) reserve(node, 0, node.fine)
-    for (const child of node.children) prepare(child, region)
+    for (const child of node.children) prepare(child, region, block)
   }
   prepare(root)
+  for (const region of regions) region.block.bounds.union(region.bounds)
   for (let i=0; i<normal.count; i++) {
     point.fromBufferAttribute(normal,i).normalize()
     normal.setXYZ(i,point.x,point.y,point.z)
@@ -140,12 +151,31 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
   }
   function select(view, vertical, focal, near, dt, lod, frustum, camera) {
     mainCamera = camera
-    for (const region of regions) region.visible = frustum.intersectsBox(region.bounds)
+    // Only bypass a subtree already at full detail. If even its farthest
+    // point exceeds the refinement threshold, no descendant can coarsen.
+    // Keep its last complete buffer for the other cameras.
+    const limit = Math.max(sx,sz)*focal / 3
+    for (const block of blocks) {
+      const { min, max } = block.bounds
+      const far = -view[14] - view[2]*(view[2] < 0 ? max.x : min.x)
+        - view[6]*(view[6] < 0 ? max.y : min.y)
+        - view[10]*(view[10] < 0 ? max.z : min.z)
+      block.root.skipTerrain = block.detailed && far < limit && !frustum.intersectsBox(block.bounds)
+      block.detailed = true
+    }
+    for (const region of regions) {
+      if (!region.block.root.skipTerrain) region.visible = frustum.intersectsBox(region.bounds)
+    }
     stats.roads = stats.banks = stats.saved = submitted = 0
+    for (const block of blocks) if (block.root.skipTerrain) submitted += block.fullSize
     changed = false
     for (const stream of streams) stream.cursor = stream.next.length = stream.hidden.length = 0
     selectTerrain(forest,sx,sz,view,vertical,focal,near,dt,morph,ready,lod,emit)
     for (const stream of streams) {
+      if (stream.block.root.skipTerrain) {
+        stream.visibleCount = 0
+        continue
+      }
       if (stream.cursor !== stream.selection.length) {
         changed = true
         stream.selection.length = stream.cursor
