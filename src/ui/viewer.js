@@ -1,3 +1,4 @@
+import { nearestRouteSegment } from '../world/nearest-route.js'
 import { state } from '../state.js'
 import { createProfiler } from './profiler.js'
 import { pickSurface } from '../engine/surface-bvh.js'
@@ -364,28 +365,10 @@ function mapPoint(p) {
   const hit = nearestSegments.get(p)
   if (hit && hit.tracks === state.modelTracks && hit.x === p.x && hit.z === p.z)
     return hit.a.clone().lerp(hit.b, hit.t)
-  let best = Infinity,
-    start,
-    end,
-    fraction
-  for (let path of state.modelTracks)
-    for (let i = 1; i < path.length; i++) {
-      const a = path[i - 1],
-        b = path[i],
-        x = b.x - a.x,
-        z = b.z - a.z
-      const t = Math.max(0, Math.min(1, ((p.x - a.x) * x + (p.z - a.z) * z) / (x * x + z * z || 1)))
-      const r = (a.x + t * x - p.x) ** 2 + (a.z + t * z - p.z) ** 2
-      if (r < best) {
-        best = r
-        start = a
-        end = b
-        fraction = t
-      }
-    }
-  if (!start) return p
-  nearestSegments.set(p, { tracks: state.modelTracks, x: p.x, z: p.z, a: start, b: end, t: fraction })
-  return start.clone().lerp(end, fraction)
+  const segment = nearestRouteSegment(state.modelTracks, p)
+  if (!segment) return p
+  nearestSegments.set(p, { tracks: state.modelTracks, x: p.x, z: p.z, ...segment })
+  return segment.a.clone().lerp(segment.b, segment.t)
 }
 
 state.modelTracks = state.tracks
