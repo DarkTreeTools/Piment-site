@@ -160,20 +160,31 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
       const far = -view[14] - view[2]*(view[2] < 0 ? max.x : min.x)
         - view[6]*(view[6] < 0 ? max.y : min.y)
         - view[10]*(view[10] < 0 ? max.z : min.z)
-      block.root.skipTerrain = block.detailed && far < limit && !frustum.intersectsBox(block.bounds)
+      block.stable = block.detailed && far < limit
+      block.outside = block.stable && !frustum.intersectsBox(block.bounds)
+      block.root.skipTerrain = block.stable && !block.wasOutside
+      block.wasOutside = block.outside
       block.detailed = true
     }
     for (const region of regions) {
-      if (!region.block.root.skipTerrain) region.visible = frustum.intersectsBox(region.bounds)
+      if (region.block.outside) continue
+      const visible = frustum.intersectsBox(region.bounds)
+      if (visible !== region.visible) region.block.root.skipTerrain = false
+      region.visible = visible
     }
     stats.roads = stats.banks = stats.saved = submitted = 0
-    for (const block of blocks) if (block.root.skipTerrain) submitted += block.fullSize
+    for (const block of blocks) {
+      // A stable selection with the same visibility partition has the same
+      // visible prefix and shadow tail. Rebuild on re-entry after culling.
+      if (block.outside) block.root.skipTerrain = true
+      if (block.root.skipTerrain) submitted += block.fullSize
+    }
     changed = false
     for (const stream of streams) stream.cursor = stream.next.length = stream.hidden.length = 0
     selectTerrain(forest,sx,sz,view,vertical,focal,near,dt,morph,ready,lod,emit)
     for (const stream of streams) {
       if (stream.block.root.skipTerrain) {
-        stream.visibleCount = 0
+        if (stream.block.outside) stream.visibleCount = 0
         continue
       }
       if (stream.cursor !== stream.selection.length) {
@@ -184,10 +195,16 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
       stream.visibleCount = 0
       for (const list of next) stream.visibleCount += list.length
       for (const list of hidden) next.push(list)
-      if (previous.length === next.length && next.every((v,i) => v === previous[i])) continue
+      // Immutable index lists retain identity across selections. Reuse
+      // the common prefix already packed in the stream's CPU buffer.
+      let first = 0, offset = 0
+      while (first < next.length && next[first] === previous[first]) {
+        offset += next[first++].length
+      }
+      if (first === next.length && first === previous.length) continue
       const index = geometry.index
-      let offset = 0
-      for (const list of next) {
+      for (let i = first; i < next.length; i++) {
+        const list = next[i]
         index.array.set(list, offset)
         offset += list.length
       }
