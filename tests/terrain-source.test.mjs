@@ -78,3 +78,20 @@ test('wet banks, visible water and land classification remain distinct', () => {
   assert.equal(c.treeAt(0, 0), 5)
   assert.deepEqual(c.waterAt(0, 0), [1, 0, 0])
 })
+
+test('outside terrain queries never wrap to adjacent map rows', () => {
+  const grid = terrainGrid({ mapWidth:1, mapDepth:1 }, .01)
+  const { nx, nz, rows, cols } = grid
+  const mask = new Uint8Array(nx * nz).fill(1)
+  const coverage = new Float32Array(rows * cols).fill(1)
+  const { lakeAt, wetAt } = surfaceQueries(grid, () => true, [], mask, {coverage})
+  const { treeAt } = classification(grid, mask, mask, [], mask)
+  for (const [x,z] of [[-.6,0],[.6,0],[0,-.6],[0,.6]]) {
+    assert.equal(lakeAt(x,z),false)
+    assert.equal(wetAt(x,z),false)
+    assert.equal(treeAt(x,z),0)
+  }
+  assert.equal(wetAt(.5,.5),true)
+  assert.equal(lakeAt(-.5,-.5),true)
+  assert.equal(treeAt(.499,0),1)
+})

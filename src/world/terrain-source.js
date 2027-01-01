@@ -126,8 +126,10 @@ export function surfaceQueries(grid, inside, zGrid, waterTypes, fields) {
   const { nx, nz, cols, rows, mapWidth, mapDepth } = grid
   const { coverage, contour, baseGrade, originalLevel, gap } = fields
   const result = {}
-  result.lakeAt = (x, z) =>
-    waterTypes[Math.floor((x / mapWidth + 0.5) * nx) + nx * Math.floor((z / mapDepth + 0.5) * nz)] === 1
+  result.lakeAt = (x, z) => {
+    const i = Math.floor((x / mapWidth + .5) * nx), j = Math.floor((z / mapDepth + .5) * nz)
+    return i >= 0 && i < nx && j >= 0 && j < nz && waterTypes[j * nx + i] === 1
+  }
   result.visibleWater = (x, z) => {
     let u = (x / mapWidth + 0.5) * (cols - 1),
       v = (z / mapDepth + 0.5) * (rows - 1)
@@ -139,10 +141,11 @@ export function surfaceQueries(grid, inside, zGrid, waterTypes, fields) {
       (a[k] * (1 - u) + a[k + 1] * u) * (1 - v) + (a[k + cols] * (1 - u) + a[k + cols + 1] * u) * v
     return at(contour) > 0.345 && Math.abs(at(baseGrade) - at(originalLevel)) < 1.03 * gap
   }
-  result.wetAt = (x, z) =>
-    coverage[
-      Math.round((x / mapWidth + 0.5) * (cols - 1)) + cols * Math.round((z / mapDepth + 0.5) * (rows - 1))
-    ] > 0.18
+  result.wetAt = (x, z) => {
+    const u = x / mapWidth + .5, v = z / mapDepth + .5
+    if (u < 0 || v < 0 || u > 1 || v > 1) return false
+    return coverage[Math.round(u * (cols - 1)) + cols * Math.round(v * (rows - 1))] > .18
+  }
   result.sample = (x, z) => {
     if (!inside(x, z)) return -Infinity
     let u = (x / mapWidth + 0.5) * (cols - 1),
@@ -165,7 +168,7 @@ export function classification(grid, biomeMap, waterTypes, directions, coverMap)
   function treeAt(x, z) {
     let i = Math.floor((x / mapWidth + 0.5) * nx),
       j = Math.floor((z / mapDepth + 0.5) * nz)
-    return biomeMap[j * nx + i] || 0
+    return i < 0 || i >= nx || j < 0 || j >= nz ? 0 : biomeMap[j * nx + i] || 0
   }
   function waterAt(x, z) {
     let i = Math.floor((x / mapWidth + 0.5) * nx),
