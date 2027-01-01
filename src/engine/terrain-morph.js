@@ -1,3 +1,4 @@
+import { markRange } from './terrain-ranges.js'
 import { T } from './math.js'
 import { transitionTemplate, interpolate } from '../world/terrain-transition.js'
 
@@ -13,7 +14,7 @@ export function createMorphBatch(scene, surface) {
   scene.add(mesh)
   const source = surface.geometry.attributes
   const p = source.position.array, normals = source.normal.array
-  const items = []
+  const items = [], topology = []
   let size = 0, count = 0, capacity = 0
   function begin() {
     items.length = size = count = 0
@@ -31,6 +32,7 @@ export function createMorphBatch(scene, surface) {
     mesh.receiveShadow = surface.receiveShadow
     if (capacity < size) {
       capacity = 2 ** Math.ceil(Math.log2(size))
+      topology.length = 0
       mesh.geometry.dispose()
       const g = mesh.geometry = new T.BufferGeometry()
       const dynamic = (array, n, normalized = false) =>
@@ -43,10 +45,18 @@ export function createMorphBatch(scene, surface) {
       g.boundingSphere = new T.Sphere(new T.Vector3(), Infinity)
     }
     const g = mesh.geometry, { position, normal, color, soilFinish } = g.attributes
-    let base = 0, offset = 0
+    // Every instance of a given template uses the same local indices.
+    // Reuse identical template prefixes even when the nodes have changed.
+    let base = 0, offset = 0, firstDirty = count, item = 0
     for (const { node, template, blend } of items) {
       const ids = node.ids, ref = ids[0]
-      for (const i of template.indices) g.index.array[offset++] = base + i
+      if (offset < firstDirty && topology[item] === template) {
+        offset += template.indices.length
+      } else {
+        firstDirty = Math.min(firstDirty, offset)
+        for (const i of template.indices) g.index.array[offset++] = base + i
+      }
+      topology[item++] = template
       for (const { coarse, fine } of template.vertices) {
         const a = interpolate(p, ids, coarse, 1), b = interpolate(p, ids, fine, 1)
         position.setXYZ(base, interpolate(p, ids, coarse, 0), a + (b - a) * blend,
@@ -62,10 +72,10 @@ export function createMorphBatch(scene, surface) {
       }
     }
     g.setDrawRange(0, count)
-    for (const attr of [position, normal, color, soilFinish, g.index]) {
-      attr.clearUpdateRanges()
-      attr.addUpdateRange(0, attr === g.index ? count : size * attr.itemSize)
-      attr.needsUpdate = true
+    topology.length = item
+    markRange(g.index, firstDirty, count)
+    for (const attr of [position, normal, color, soilFinish]) {
+      markRange(attr, 0, size * attr.itemSize)
     }
     return count / 3
   }

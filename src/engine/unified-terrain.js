@@ -1,3 +1,4 @@
+import { markRange } from './terrain-ranges.js'
 import { T } from './math.js'
 import { unifiedTree, WATER, ROAD, BANK, RIVER } from '../world/unified-tree.js'
 import { featureMaterials } from './feature-mask.js'
@@ -203,18 +204,26 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph) 
       }
       if (first === next.length && first === previous.length) continue
       const index = geometry.index
-      for (let i = first; i < next.length; i++) {
+      const start = offset
+      // A matching tail is reusable only if it still starts at the same
+      // destination offset. A shrinking draw range needs no tail upload.
+      let last = next.length, end = offset
+      for (let i = first; i < last; i++) end += next[i].length
+      if (end === stream.fullCount) {
+        let j = previous.length
+        while (last > first && j > first && next[last-1] === previous[j-1]) {
+          last--
+          j--
+        }
+      }
+      for (let i = first; i < last; i++) {
         const list = next[i]
         index.array.set(list, offset)
         offset += list.length
       }
-      stream.fullCount = offset
-      geometry.setDrawRange(0,offset)
-      if (offset) {
-        index.clearUpdateRanges()
-        index.addUpdateRange(0,offset)
-        index.needsUpdate = true
-      }
+      stream.fullCount = end
+      geometry.setDrawRange(0,end)
+      markRange(index, start, offset)
       stream.previous = next
       stream.next = previous
     }
