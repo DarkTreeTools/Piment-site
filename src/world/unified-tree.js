@@ -49,7 +49,6 @@ export function unifiedTree(ground, water, grid, dryCount) {
         leaves.set(id, leaf)
       }
       ;(leaf.slots[slot] ??= []).push(a,b,c)
-      if (!slot && i < dryCount) leaf.regular = leaf.slots[0].length
       leaf.count++
       original++
       if (slot === 4 || slot === 5) leaf.locked = true
@@ -172,7 +171,6 @@ export function unifiedTree(ground, water, grid, dryCount) {
     node.batch = batch(x,z)
     if (leaf) {
       node.slots = leaf.slots
-      node.regular = leaf.regular
     }
     if (x+n >= cols || z+n >= rows) return node
     const blocks = []

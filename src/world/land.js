@@ -976,10 +976,6 @@ async function buildLand(
     g.setIndex(new T.BufferAttribute(indices.slice(0, used), 1))
     g.computeVertexNormals()
     if (mode === 'unified') smoothBankNormals(g,bankVertices)
-    if (mode === 'unified' && bankVertices.length) {
-      const bank = g.userData.bank = new Uint8Array(num)
-      for (const id of bankVertices) bank[id] = 1
-    }
     bankVertices.length=0
     let mat = groundMaterial(interval * metre * factor, min / interval)
     mat.flatShading = true
@@ -1333,8 +1329,6 @@ async function buildLand(
     } catch (error) {
       signal.throwIfAborted()
       logIncident('Quadtree unifié', error)
-    } finally {
-      delete hd.geometry.userData.bank
     }
   } else if (mode === 'sdf') {
     try {

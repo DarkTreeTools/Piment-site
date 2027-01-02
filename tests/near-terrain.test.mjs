@@ -73,7 +73,6 @@ test('duplicate bank vertices split only their shared edge, preserving both soil
   const color=hd.geometry.attributes.color
   color.array.fill(200,9)
   const close=createNearTerrain(hd), bank=[0,1,2,3,4,5]
-  bank.bank=true
   close.add(bank)
   assert.equal(close.finish(),6)
   const {position:p,color:c,normal:n}=close.mesh.geometry.attributes
@@ -85,6 +84,25 @@ test('duplicate bank vertices split only their shared edge, preserving both soil
     mid.push(c.array[3*i])
   }
   assert.deepEqual(mid,[106,200])
+})
+
+test('dry quads outside the regular prefix refine across a road or bank transition ring', async () => {
+  const hd=ground(4), camera={}, lod={}
+  // Last row was appended after conforming the shoreline, without bank tags.
+  hd.userData.dryCount=72
+  const terrain=await createUnifiedTerrain(hd,null,{cols:5,rows:5,mapWidth:4,mapDepth:4},
+    null,new AbortController().signal,{})
+  const near=terrain.parts.find(m=>m.terrainNear)
+  const base=terrain.parts.find(m=>!m.terrainNear)
+  for (const spacing of [25,10,25]) {
+    terrain.select({2:0,6:0,10:1,14:-98},1,100*spacing,.01,0,lod,{intersectsBox:()=>true},camera)
+    base.onBeforeRender(null,null,camera)
+    assert.equal(base.geometry.drawRange.count,spacing===25?0:96)
+    base.onAfterRender()
+    assert.equal(base.geometry.drawRange.count,96)
+    // 32 triangles plus two extra per shared edge (40 internal edges).
+    assert.equal(near.geometry.drawRange.count,spacing===25?336:0)
+  }
 })
 
 test('quadtree switches once, preserves the shadow mesh and recovers after culling', async () => {
