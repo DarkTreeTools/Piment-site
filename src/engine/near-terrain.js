@@ -14,12 +14,25 @@ function refine(lists, source, geometry, minEdge, grid) {
   // for incidence, keeping the attributes of each side independent.
   const positions = new Map(), ids = new Map(), midpoints = new Map()
   const p = source.position.array
+  const bits = new Uint32Array(p.buffer,p.byteOffset,p.length)
   function positionId(i) {
     if (ids.has(i)) return ids.get(i)
-    const k=3*i, xyz=p[k]+','+p[k+1]+','+p[k+2]
-    if (!positions.has(xyz)) positions.set(xyz,i)
-    ids.set(i,positions.get(xyz))
-    return ids.get(i)
+    const k=3*i
+    // Hash the Float32 coordinates, checking collisions and treating -0 as 0.
+    let hash=(Math.imul(p[k] ? bits[k] : 0,73856093) ^
+      Math.imul(p[k+1] ? bits[k+1] : 0,19349663) ^
+      Math.imul(p[k+2] ? bits[k+2] : 0,83492791))
+    while (positions.has(hash)) {
+      const id=positions.get(hash), j=3*id
+      if (p[k]===p[j] && p[k+1]===p[j+1] && p[k+2]===p[j+2]) {
+        ids.set(i,id)
+        return id
+      }
+      hash=(hash+1)|0
+    }
+    positions.set(hash,i)
+    ids.set(i,i)
+    return i
   }
   for (const list of lists) {
     for (let i = 0; i < list.length; i++) {
@@ -109,13 +122,12 @@ function refine(lists, source, geometry, minEdge, grid) {
   }
   function tri(a,b,c) {
     if (quarters.size) {
-      for (const [u,v,w] of [[a,b,c],[b,c,a],[c,a,b]]) {
-        const q=quarters.get(pair(u,v))
-        if (q===undefined) continue
-        tri(u,q,w)
-        tri(q,v,w)
-        return
-      }
+      let q=quarters.get(pair(a,b))
+      if (q!==undefined) { tri(a,q,c); tri(q,b,c); return }
+      q=quarters.get(pair(b,c))
+      if (q!==undefined) { tri(b,q,a); tri(q,c,a); return }
+      q=quarters.get(pair(c,a))
+      if (q!==undefined) { tri(c,q,b); tri(q,a,b); return }
     }
     index[used++] = a
     index[used++] = b
@@ -151,6 +163,7 @@ function refine(lists, source, geometry, minEdge, grid) {
   geometry.setDrawRange(0,used)
   markRange(geometry.index,0,used)
   for (const attr of Object.values(geometry.attributes)) markRange(attr,0,count*attr.itemSize)
+  return count
 }
 
 // Pool a single camera-only draw, bounded by the visible cut of the quadtree.
@@ -187,7 +200,7 @@ export function createNearTerrain(hd,minEdge=0,grid=null) {
         geometry.boundingBox = hd.geometry.boundingBox
         geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new T.Sphere())
       }
-      if (size) refine(next,source,mesh.geometry,minEdge,grid)
+      if (size) mesh.geometry.usedVertices=refine(next,source,mesh.geometry,minEdge,grid)
       else mesh.geometry.setDrawRange(0,0)
       extra = mesh.geometry.drawRange.count - size
       ;[previous,next] = [next,previous]
@@ -196,4 +209,144 @@ export function createNearTerrain(hd,minEdge=0,grid=null) {
     return extra
   }
   return { mesh, add, finish }
+}
+
+// Tiny triangles are already below the shortest permitted split. Keep them
+// on the original surface, including when an adjacent bank switches detail.
+export function separateFineFaces(indices, p, limit) {
+  const threshold=featureStep(limit)**2
+  const fixed=[]
+  let end=0
+  function short(a,b) {
+    const x=p[3*a]-p[3*b], z=p[3*a+2]-p[3*b+2]
+    return x*x+z*z<threshold
+  }
+  for (let i=0;i<indices.length;i+=3) {
+    const a=indices[i], b=indices[i+1], c=indices[i+2]
+    if (short(a,b) && short(b,c) && short(c,a)) fixed.push(a,b,c)
+    else {
+      indices[end++]=a
+      indices[end++]=b
+      indices[end++]=c
+    }
+  }
+  indices.length=end
+  return fixed.length ? fixed : null
+}
+
+// A region has a permanent perimeter at the original resolution. Both
+// neighbours therefore agree even if one is evicted or still being built.
+// The staging geometry is shared. Cache only the used ranges, never its
+// worst-case allocation. The GPU receives one packed draw for the camera.
+export function createNearCache(hd, minEdge, grid, budget=32*1024*1024) {
+  const staging=createNearTerrain(hd,minEdge,grid)
+  const { mesh }=createNearTerrain(hd,minEdge,grid)
+  const entries=new Map(), urgent=[], ahead=[]
+  let bytes=0, previous=[], selected=[], extra=0
+  function build(region) {
+    let size=0
+    for (const list of region.lists) {
+      staging.add(list)
+      size+=list.length
+    }
+    const added=staging.finish(), g=staging.mesh.geometry
+    const index=g.index.array.slice(0,size+added), attributes={}
+    let weight=index.byteLength
+    for (const [name,attr] of Object.entries(g.attributes)) {
+      const data=attr.array.slice(0,g.usedVertices*attr.itemSize)
+      attributes[name]=data
+      weight+=data.byteLength
+    }
+    entries.set(region,{index,attributes,count:g.usedVertices,added,weight})
+    bytes+=weight
+  }
+  function request(region,required) {
+    if (!region.lists.length) return
+    if (entries.has(region)) {
+      const entry=entries.get(region)
+      entries.delete(region)
+      entries.set(region,entry)
+    } else (required ? urgent : ahead).push(region)
+  }
+  function prepare(lod) {
+    const start=performance.now()
+    let built=0
+    for (const queue of [urgent,ahead]) {
+      for (const region of queue) {
+        if (built && performance.now()-start>=3) break
+        build(region)
+        built++
+      }
+    }
+    lod.nearPending=Math.max(0,urgent.length-built)
+    lod.nearBuilt=built
+    lod.nearBuildMs=performance.now()-start
+    urgent.length=ahead.length=0
+  }
+  function activate(region) {
+    const entry=entries.get(region)
+    if (entry) selected.push(entry)
+    return !!entry
+  }
+  function finish(lod) {
+    // Never evict a tile about to be drawn. Old routes own no global cache.
+    if (bytes>budget) for (const [region,entry] of entries) {
+      if (region.near) continue
+      entries.delete(region)
+      bytes-=entry.weight
+      if (bytes<=budget) break
+    }
+    lod.nearCacheBytes=bytes
+    mesh.castShadow=false
+    mesh.receiveShadow=hd.receiveShadow
+    if (previous.length===selected.length && selected.every((t,i)=>previous[i]===t)) {
+      selected.length=0
+      return extra
+    }
+    let count=0, size=0, start=0, first=0
+    extra=0
+    for (let i=0;i<selected.length;i++) {
+      const t=selected[i]
+      size+=t.index.length
+      count+=t.count
+      extra+=t.added
+      if (i===first && previous[i]===t) {
+        first++
+        start=size
+      }
+    }
+    let g=mesh.geometry
+    if (size && (!g.index || g.index.count<size || g.attributes.position.count<count)) {
+      g.dispose()
+      g=mesh.geometry=new T.BufferGeometry()
+      const capacity=2**Math.ceil(Math.log2(count))
+      for (const [name,attr] of Object.entries(hd.geometry.attributes)) {
+        const data=new attr.array.constructor(capacity*attr.itemSize)
+        g.setAttribute(name,new T.BufferAttribute(data,attr.itemSize,attr.normalized).setUsage(T.DynamicDrawUsage))
+      }
+      g.setIndex(new T.BufferAttribute(new Uint32Array(2**Math.ceil(Math.log2(size))),1).setUsage(T.DynamicDrawUsage))
+      g.boundingBox=hd.geometry.boundingBox
+      g.boundingSphere=g.boundingBox.getBoundingSphere(new T.Sphere())
+      first=start=0
+    }
+    if (start<size) {
+      let vertex=0, offset=start
+      for (let i=0;i<first;i++) vertex+=selected[i].count
+      const begin=vertex
+      const attrs=Object.entries(g.attributes)
+      for (let i=first;i<selected.length;i++) {
+        const t=selected[i]
+        for (const [name,attr] of attrs) attr.array.set(t.attributes[name],vertex*attr.itemSize)
+        for (let j=0;j<t.index.length;j++) g.index.array[offset++]=vertex+t.index[j]
+        vertex+=t.count
+      }
+      markRange(g.index,start,size)
+      for (const [,attr] of attrs) markRange(attr,begin*attr.itemSize,count*attr.itemSize)
+    }
+    g.setDrawRange(0,size)
+    ;[previous,selected]=[selected,previous]
+    selected.length=0
+    return extra
+  }
+  return {mesh,request,prepare,activate,finish}
 }

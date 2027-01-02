@@ -558,8 +558,9 @@ function drawView() {
     // changes the shadow casters even when the light cameras have not moved.
     for (const light of mapLights) light.shadow.needsUpdate = true
     state.R.shadowMap.needsUpdate = true
-    if (state.detailSpec.land.lod?.moving) queueDraw()
   }
+  const lod=state.detailSpec?.land?.lod
+  if (lod?.moving || lod?.nearPending) queueDraw()
   profiler.filterSectors()
   const proj = new T.Matrix4().multiplyMatrices(state.C.projectionMatrix, state.C.matrixWorldInverse),
     v = new V()

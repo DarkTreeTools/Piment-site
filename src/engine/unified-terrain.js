@@ -1,5 +1,5 @@
 import { createGpuMorph } from './gpu-morph.js'
-import { createNearTerrain } from './near-terrain.js'
+import { createNearCache, separateFineFaces } from './near-terrain.js'
 import { overviewMesh } from './overview.js'
 import { markRange } from './terrain-ranges.js'
 import { T } from './math.js'
@@ -15,6 +15,7 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, 
   if (!root) throw Error('Terrain vide')
   const { mapWidth, mapDepth, cols, rows } = grid
   const sx = mapWidth / (cols - 1), sz = mapDepth / (rows - 1)
+  const minEdge=Math.min(sx,sz)/2
   const mask = tree.points.length ? await featureMaterials(hd, water, grid, ink, tree.triangles, signal, tree.soil) : null
   signal.throwIfAborted()
   const position = new T.BufferAttribute(tree.points, 3)
@@ -47,7 +48,7 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, 
   const point = new T.Vector3()
   function prepare(node, region, block) {
     if (!block && node.n <= 128) {
-      block = { root:node, bounds:new T.Box3(), fullSize:0, detailed:false, close:[] }
+      block = { root:node, bounds:new T.Box3(), fullSize:0, detailed:false }
       blocks.push(block)
     }
     node.block = block
@@ -57,7 +58,7 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, 
     // The largest selectable fan spans 16 cells. Use its entire subtree,
     // including cut road and bank vertices, to bound every possible LOD.
     if (node.n <= 16 && !region) {
-      region = { bounds:new T.Box3(), visible:true }
+      region = { bounds:new T.Box3(), visible:true, lists:[] }
       region.block = block
       regions.push(region)
     }
@@ -66,10 +67,13 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, 
       // Slot zero contains every dry face, including the transition ring
       // around cut banks and roads. Pavement, walls and water stay separate.
       if (node.slots?.[0]?.length) {
-        node.fine = node.slots[0]
-        node.fine.cut = true
-        node.slots[0] = null
-        reserve(node,0,node.fine)
+        const faces=node.slots[0]
+        node.slots[0]=separateFineFaces(faces,hd.geometry.attributes.position.array,minEdge)
+        if (faces.length) {
+          node.fine = faces
+          node.fine.cut = true
+          reserve(node,0,node.fine)
+        }
       }
       node.slots?.forEach((indices, slot) => reserve(node, slot, indices))
       if (node.fan) {
@@ -90,6 +94,7 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, 
         }
       }
     } else if (node.fine) reserve(node, 0, node.fine)
+    if (node.fine) region.lists.push(node.fine)
     for (const child of node.children) prepare(child, region, block)
   }
   prepare(root)
@@ -100,6 +105,13 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, 
   const gpu = createGpuMorph(hd.parent, hd, root)
   if (gpu) Object.assign(morph,gpu)
   for (const region of regions) region.block.bounds.union(region.bounds)
+  // Reuse the bounds accumulated during construction. A lazy scan of the
+  // entire HD vertex buffer would stall the first close tile.
+  if (!hd.geometry.boundingBox) {
+    const box=new T.Box3()
+    for (const block of blocks) box.union(block.bounds)
+    hd.geometry.boundingBox=box
+  }
   for (let i=0; i<normal.count; i++) {
     const source = tree.normalSources[i]
     if (source >= 0) point.fromBufferAttribute(hd.geometry.attributes.normal,source)
@@ -157,7 +169,7 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, 
   })
   const stats = { roads:0, banks:0, saved:0, width:mask?.width ?? 0, height:mask?.height ?? 0 }
   const forest = [root]
-  const close = createNearTerrain(hd,Math.min(sx,sz)/2,grid)
+  const close = createNearCache(hd,minEdge,grid)
   parts.push(close.mesh)
   const distant = new Map()
   let level = 0
@@ -197,7 +209,6 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, 
     // Keep the original, coplanar surface in the shadow passes. Render
     // either that surface or its subdivision in the main camera, never both.
     if (node.fine && (!indices || indices === node.fine)) {
-      if (node.region.near) node.block.close.push(node.fine)
       queue(lists[0], node.region.near ? 'hidden' : target, node.fine)
       submitted += node.fine.length
       if (indices) return
@@ -222,6 +233,7 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, 
   }
   function select(view, vertical, focal, near, dt, lod, frustum, camera) {
     mainCamera = camera
+    lod.nearBuilt=lod.nearPending=lod.nearBuildMs=0
     // Only bypass a subtree already at full detail. If even its farthest
     // point exceeds the refinement threshold, no descendant can coarsen.
     // Keep its last complete buffer for the other cameras.
@@ -271,16 +283,25 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, 
     }
     for (const region of regions) {
       if (region.block.outside) {
-        region.near = false
+        region.wanted=region.near=false
         continue
       }
       const visible = frustum.intersectsBox(region.bounds)
       // Hysteresis in projected pixels per original cell. Require the
       // whole region to be inside the full-resolution part of the tree.
-      const refine = visible && farthest(region.bounds) < scale / (region.near ? 18 : 24)
-      if (visible !== region.visible || refine !== region.near) region.block.root.skipTerrain = false
-      region.near = refine
+      const depth=visible ? farthest(region.bounds) : Infinity
+      const refine = visible && depth < scale / (region.wanted ? 18 : 24)
+      region.wanted=refine
+      if (refine || depth < scale / 14) close.request(region,refine)
+      if (visible !== region.visible) region.block.root.skipTerrain = false
       region.visible = visible
+    }
+    close.prepare(lod)
+    for (const region of regions) {
+      if (region.block.outside) continue
+      const active=region.wanted && close.activate(region)
+      if (active!==region.near) region.block.root.skipTerrain=false
+      region.near=active
     }
     stats.roads = stats.banks = stats.saved = submitted = 0
     for (const block of blocks) {
@@ -288,7 +309,6 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, 
       // visible prefix and shadow tail. Rebuild on re-entry after culling.
       if (block.outside) block.root.skipTerrain = true
       if (block.root.skipTerrain) submitted += block.fullSize
-      else block.close.length = 0
     }
     changed = false
     for (const stream of streams) stream.cursor = stream.next.length = stream.hidden.length = 0
@@ -338,11 +358,7 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, 
       stream.next = previous
     }
     ready = true
-    // Reuse the selected leaves even when a stable block skips traversal.
-    for (const block of blocks) {
-      if (!block.outside) for (const list of block.close) close.add(list)
-    }
-    lod.nearExtra = close.finish() / 3
+    lod.nearExtra = close.finish(lod) / 3
     lod.saved = original - submitted / 3 - lod.nearExtra
     return changed || previousLevel!==level
   }

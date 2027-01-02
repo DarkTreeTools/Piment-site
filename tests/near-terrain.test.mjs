@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { T } from '../src/engine/math.js'
-import { createNearTerrain } from '../src/engine/near-terrain.js'
+import { createNearTerrain, createNearCache, separateFineFaces } from '../src/engine/near-terrain.js'
 import { createUnifiedTerrain } from '../src/engine/unified-terrain.js'
 
 for (const angle of [0,Math.PI/4]) test('uniform contour subdivision preserves winding and area at '+angle,()=>{
@@ -113,6 +113,71 @@ test('duplicate bank vertices split only their shared edge, preserving both soil
     mid.push(c.array[3*i])
   }
   assert.deepEqual(mid,[106,200])
+})
+
+test('tiny road triangles remain on the original stream exactly once',()=>{
+  const p=new Float32Array([0,0,0, .01,0,0, 0,0,.01, 1,0,1])
+  const indices=[0,2,1, 2,3,1]
+  const fixed=separateFineFaces(indices,p,.5)
+  assert.deepEqual(fixed,[0,2,1])
+  assert.deepEqual(indices,[2,3,1])
+})
+
+test('prefetched tiles survive zoom and partial repacking without a seam or a second build',()=>{
+  const hd=ground(4), lod={}, cache=createNearCache(hd,.5)
+  const ix=hd.geometry.index.array
+  const a={lists:[ix.slice(0,48)]}, b={lists:[ix.slice(48)]}
+  cache.request(a,false)
+  cache.prepare(lod)
+  assert.equal(lod.nearBuilt,1)
+  assert.equal(cache.finish(lod),0)
+  assert.equal(cache.mesh.geometry.drawRange.count,0)
+  cache.request(b,true)
+  cache.prepare(lod)
+  assert.equal(lod.nearBuilt,1)
+  for (const selected of [[a],[a,b],[b],[a,b],[],[b,a]]) {
+    for (const tile of selected) cache.request(tile,true)
+    cache.prepare(lod)
+    assert.equal(lod.nearBuilt,0)
+    for (const tile of selected) assert.ok(cache.activate(tile))
+    const extra=cache.finish(lod)
+    const g=cache.mesh.geometry, p=g.attributes.position
+    assert.equal(g.drawRange.count,extra+selected.length*48)
+    let area=0, seam=0
+    for(let i=0;i<g.drawRange.count;i+=3) {
+      const [u,v,w]=g.index.array.subarray(i,i+3)
+      const cross=(p.getZ(v)-p.getZ(u))*(p.getX(w)-p.getX(u))-
+        (p.getX(v)-p.getX(u))*(p.getZ(w)-p.getZ(u))
+      assert.ok(cross>0)
+      area+=cross/2
+      for(const [j,k] of [[u,v],[v,w],[w,u]]) {
+        if (p.getZ(j)!==0 || p.getZ(k)!==0) continue
+        assert.equal(Math.abs(p.getX(j)-p.getX(k)),1)
+        seam++
+      }
+    }
+    assert.equal(area,selected.length*8)
+    assert.equal(seam,selected.length*4)
+  }
+})
+
+test('cache eviction protects visible tiles and permits rebuilding after re-entry',()=>{
+  const hd=ground(4), cache=createNearCache(hd,.5,null,1), lod={}
+  const tile={lists:[hd.geometry.index.array],near:true}
+  cache.request(tile,true)
+  cache.prepare(lod)
+  assert.ok(cache.activate(tile))
+  cache.finish(lod)
+  assert.ok(lod.nearCacheBytes>1)
+  tile.near=false
+  cache.prepare(lod)
+  cache.finish(lod)
+  assert.equal(lod.nearCacheBytes,0)
+  assert.equal(cache.activate(tile),false)
+  cache.request(tile,true)
+  cache.prepare(lod)
+  assert.ok(cache.activate(tile))
+  assert.ok(cache.finish(lod)>0)
 })
 
 test('dry quads outside the regular prefix refine across a road or bank transition ring', async () => {
