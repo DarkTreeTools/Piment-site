@@ -284,14 +284,14 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, 
             if (batch.debugLevels) part.debugLevels=batch.debugLevels
           }
         }
-        batch.update?.(view,scale,frustum)
+        const shadowChanged=batch.update?.(view,scale,frustum)
         lod.nodes=batch.tiles.length
         lod.nearExtra=0
         lod.saved=stats.saved=original-2*Math.min(batch.geometry.drawRange.count,batch.geometry.index.count)/3
         stats.banks=tree.wetCells
         stats.roads=tree.roadCells
         lod.maxError=0
-        return level!==previousLevel
+        return level!==previousLevel || !!shadowChanged
       }
     }
     for (const block of blocks) {

@@ -23,10 +23,10 @@ test('mixed 16/32 cut is watertight, stable inside hysteresis and handles partia
     inside:()=>true,zGrid:new Float32Array(71*40)},32)
   const g=batch.geometry, p=g.attributes.position, ix=g.index.array
   const view={2:1,6:0,10:0,14:-60}, visible={intersectsBox:()=>true}
-  batch.update(view,65,visible)
+  assert.equal(batch.update(view,65,visible),true)
   assert.deepEqual(new Set(batch.tiles.map(t=>t[2])),new Set([16,32]))
   const version=g.index.version
-  batch.update(view,60,visible)
+  assert.equal(batch.update(view,60,visible),false)
   assert.equal(g.index.version,version)
   const edges=new Map()
   let area=0
@@ -44,8 +44,7 @@ test('mixed 16/32 cut is watertight, stable inside hysteresis and handles partia
   const mesh={}, visibleCount=g.drawRange.count
   batch.bindShadow(mesh)
   mesh.onBeforeShadow()
-  assert.ok(g.drawRange.start>=visibleCount)
-  assert.equal(g.drawRange.count,18*10*6)
+  assert.deepEqual(g.drawRange,{start:0,count:visibleCount})
   mesh.onAfterShadow()
   assert.deepEqual(g.drawRange,{start:0,count:visibleCount})
   for (const [key,n] of edges) {
@@ -54,9 +53,15 @@ test('mixed 16/32 cut is watertight, stable inside hysteresis and handles partia
     assert.equal(n,1)
     assert.ok(Math.abs(p.getX(u)+p.getX(v))===70 || Math.abs(p.getZ(u)+p.getZ(v))===39)
   }
-  batch.update(view,65,{intersectsBox:()=>false})
+  const surface=ix.slice(0,visibleCount)
+  assert.equal(batch.update(view,1,{intersectsBox:()=>false}),false)
+  mesh.onBeforeShadow()
+  assert.equal(g.drawRange.count,visibleCount)
+  const sorted=a=>Array.from(a).sort((x,y)=>x-y)
+  assert.deepEqual(sorted(ix.slice(0,visibleCount)),sorted(surface))
+  mesh.onAfterShadow()
   assert.equal(g.drawRange.count,0)
-  batch.update(view,1,visible)
+  assert.equal(batch.update(view,1,visible),true)
   assert.ok(batch.tiles.length && batch.tiles.every(t=>t[2]===32))
 })
 

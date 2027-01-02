@@ -75,15 +75,14 @@ export function overviewMesh(source, side) {
   geometry.computeBoundingSphere()
   if (!split) return { geometry, tiles }
   // Normals always come from the same surface, even when indices change.
-  // Keep a static, complete caster for sunlight, including off-screen hills.
-  const packed=new Uint32Array(fine.length+indices.length)
-  packed.set(indices,fine.length)
-  const shadowStart=fine.length, shadowCount=indices.length
+  // Shadow cameras must see exactly the surface receiving their shadows.
+  // Append off-screen hills after the visible prefix for all three cascades.
+  const packed=new Uint32Array(fine.length)
   const index=new T.BufferAttribute(packed,1).setUsage(T.DynamicDrawUsage)
   geometry.setIndex(index)
-  let visible=0
+  let visible=0, total=0
   function bindShadow(mesh) {
-    mesh.onBeforeShadow=()=>geometry.setDrawRange(shadowStart,shadowCount)
+    mesh.onBeforeShadow=()=>geometry.setDrawRange(0,total)
     mesh.onAfterShadow=()=>geometry.setDrawRange(0,visible)
   }
   let boundary=0
@@ -103,22 +102,36 @@ export function overviewMesh(source, side) {
     }
     visible=end
     geometry.setDrawRange(0,end)
+    for (const p of patches) {
+      if (!p.hidden) continue
+      const list=p.expanded ? p.high : p.low
+      index.array.set(list,end)
+      end+=list.length
+    }
+    total=end
     markRange(index,0,end)
   }
   function update(view,scale,frustum) {
-    let changed=false
+    let changed=false, shadows=false
     for (const p of patches) {
       const {min,max}=p.bounds
       const depth=-view[14]-view[2]*(view[2]>0?max.x:min.x)
         -view[6]*(view[6]>0?max.y:min.y)-view[10]*(view[10]>0?max.z:min.z)
       const expanded=depth<scale/(p.expanded ? 1.35 : 1.6)
       const hidden=!frustum.intersectsBox(p.bounds)
+      // Freeze the last cut outside the view. Reordering alone leaves
+      // the cached depth valid, but a new surface requires fresh sunlight.
+      if (hidden && p.hidden) continue
       if (expanded===p.expanded && hidden===p.hidden) continue
       p.hidden=hidden
-      p.expanded=expanded
+      if (!hidden && p.expanded!==expanded) {
+        p.expanded=expanded
+        shadows=true
+      }
       changed=true
     }
     if (changed) pack()
+    return shadows
   }
   function debugLevels(draw) {
     if (boundary) draw(32,0,boundary)
