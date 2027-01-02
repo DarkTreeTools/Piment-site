@@ -1,5 +1,6 @@
 import { T } from '../engine/math.js'
 import { bridgeFrames } from './bridges.js'
+import { featureStep } from './feature-density.js'
 // Découpe du terrain et des tabliers dans des tampons indépendants.
 export function buildRoadMesh({
   network,
@@ -209,7 +210,7 @@ export function buildRoadMesh({
         const localScale = Math.min(1, a.info?.chosenWidth ?? 1, c.info?.chosenWidth ?? 1)
         if (
           depth < 10 &&
-          len > Math.max(0.0008, halfWidth * localScale * (nearJunction ? 0.17 : 0.44)) &&
+          len > featureStep(halfWidth*localScale,nearJunction) &&
           Math.min(a.r, c.r) <= radius + len * refinement
         ) {
           let m = point((a.u + c.u) / 2, (a.v + c.v) / 2)

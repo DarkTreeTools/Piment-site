@@ -67,6 +67,7 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, 
       // around cut banks and roads. Pavement, walls and water stay separate.
       if (node.slots?.[0]?.length) {
         node.fine = node.slots[0]
+        node.fine.cut = true
         node.slots[0] = null
         reserve(node,0,node.fine)
       }
@@ -156,7 +157,7 @@ export async function createUnifiedTerrain(hd, water, grid, ink, signal, morph, 
   })
   const stats = { roads:0, banks:0, saved:0, width:mask?.width ?? 0, height:mask?.height ?? 0 }
   const forest = [root]
-  const close = createNearTerrain(hd,Math.min(sx,sz)/2)
+  const close = createNearTerrain(hd,Math.min(sx,sz)/2,grid)
   parts.push(close.mesh)
   const distant = new Map()
   let level = 0

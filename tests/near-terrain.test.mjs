@@ -4,6 +4,35 @@ import { T } from '../src/engine/math.js'
 import { createNearTerrain } from '../src/engine/near-terrain.js'
 import { createUnifiedTerrain } from '../src/engine/unified-terrain.js'
 
+for (const angle of [0,Math.PI/4]) test('uniform contour subdivision preserves winding and area at '+angle,()=>{
+  const hd=ground(2)
+  hd.geometry.rotateY(angle)
+  const grid={cols:33,rows:33,mapWidth:32,mapDepth:32}
+  const list=hd.geometry.index.array, near=createNearTerrain(hd,.5,grid)
+  list.cut=true
+  near.add(list)
+  near.finish()
+  const g=near.mesh.geometry, p=g.attributes.position, edges=new Map()
+  let area=0
+  // Eight internal edges, of which two connect two boundary vertices.
+  // The other six connect to the centre. Only contour ends get quarters.
+  assert.equal(g.drawRange.count,3*(8+2*8+2*10))
+  for(let i=0;i<g.drawRange.count;i+=3){
+    const [a,b,c]=g.index.array.subarray(i,i+3)
+    const cross=(p.getZ(b)-p.getZ(a))*(p.getX(c)-p.getX(a))-
+      (p.getX(b)-p.getX(a))*(p.getZ(c)-p.getZ(a))
+    assert.ok(cross>0)
+    area+=cross/2
+    for(const [u,v] of [[a,b],[b,c],[c,a]]){
+      const k=Math.min(u,v)*p.count+Math.max(u,v)
+      edges.set(k,(edges.get(k)||0)+1)
+    }
+  }
+  assert.ok(Math.abs(area-4)<1e-5)
+  assert.equal([...edges.values()].filter(n=>n===1).length,8)
+  assert.ok([...edges.values()].every(n=>n<=2))
+})
+
 function ground(n) {
   const geometry = new T.BufferGeometry(), points = [], faces = []
   for (let z=0; z<=n; z++) for (let x=0; x<=n; x++) {

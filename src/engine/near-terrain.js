@@ -1,10 +1,11 @@
 import { T } from './math.js'
 import { markRange } from './terrain-ranges.js'
+import { featureStep } from '../world/feature-density.js'
 
 // Only split edges shared by two selected ground faces. The edge of the
 // selection, every material seam, bank and road keeps its original vertices.
 // This also handles cut triangles without making assumptions about the grid.
-function refine(lists, source, geometry, minEdge) {
+function refine(lists, source, geometry, minEdge, grid) {
   const attributes = Object.entries(source)
   const vertices = new Map(), edges = new Map()
   const stride = source.position.count
@@ -27,6 +28,25 @@ function refine(lists, source, geometry, minEdge) {
       edges.set(id, (edges.get(id) ?? 0) + 1)
     }
   }
+  // Recover the exposed contours of the selected dry mesh. The same
+  // incidence rule covers pavement and water, including duplicated colours.
+  const targets=new Map(), step=featureStep(minEdge)
+  // The selection ends on 16-cell boundaries. Ignore those artificial
+  // contours without excluding straight roads or axis-aligned riverbanks.
+  function boundary(value,span,n) {
+    const cell=(value/span+.5)*(n-1)
+    return Math.abs(cell-16*Math.round(cell/16))<.001 || Math.abs(cell-n+1)<.001
+  }
+  for (const list of lists) if (list.cut) {
+    for (let i=0;i<list.length;i++) {
+      const a=ids.get(list[i]), b=ids.get(list[i%3===2 ? i-2 : i+1])
+      if (a===b || edges.get(key(a,b))!==1) continue
+      if (grid && ((p[3*a]===p[3*b] && boundary(p[3*a],grid.mapWidth,grid.cols)) ||
+          (p[3*a+2]===p[3*b+2] && boundary(p[3*a+2],grid.mapDepth,grid.rows)))) continue
+      targets.set(a,step)
+      targets.set(b,step)
+    }
+  }
   let count = 0, used = 0
   const index = geometry.index.array
   function vertex(a,b = a) {
@@ -44,6 +64,8 @@ function refine(lists, source, geometry, minEdge) {
     if (!vertices.has(a)) vertices.set(a,vertex(a))
     return vertices.get(a)
   }
+  const quarters=new Map()
+  const pair=(a,b)=>Math.min(a,b)*index.length+Math.max(a,b)
   function midpoint(a,b) {
     // Incidence is geometric. Reuse an attribute vertex only when the
     // original indices also agree, preserving independent soil palettes.
@@ -53,7 +75,8 @@ function refine(lists, source, geometry, minEdge) {
     const i=3*a, j=3*b
     const x=p[j]-p[i], y=p[j+1]-p[i+1], z=p[j+2]-p[i+2]
     const d=x*x+y*y+z*z
-    if (d<1e-16 || x*x+z*z<minEdge*minEdge) return -1
+    const target=Math.min(targets.get(ids.get(a)) ?? minEdge,targets.get(ids.get(b)) ?? minEdge)
+    if (d<1e-16 || x*x+z*z<target*target) return -1
     const v=vertex(a,b), k=3*v, n=geometry.attributes.normal.array
     // Quadratic normal interpolation at the midpoint: project the mean
     // normal onto the edge's perpendicular plane. Keep the actual surface
@@ -67,9 +90,33 @@ function refine(lists, source, geometry, minEdge) {
       n[k+2]=nz/len
     }
     midpoints.set(edge,v)
+    // Bisect only the half closest to the contour. Both incident faces
+    // reuse this decision. Never insert a vertex on the contour itself.
+    if (target<minEdge) for (const [u,w] of [[a,b],[b,a]]) {
+      const step=targets.get(ids.get(u))
+      if (!step || x*x+z*z<=4*step*step) continue
+      const q=vertex(u,w), end=original(u)
+      for (const attr of Object.values(geometry.attributes)) {
+        const data=attr.array, size=attr.itemSize
+        for(let l=0;l<size;l++) {
+          const value=(data[end*size+l]+data[v*size+l])*.5
+          data[q*size+l]=attr.normalized ? Math.round(value) : value
+        }
+      }
+      quarters.set(pair(end,v),q)
+    }
     return v
   }
   function tri(a,b,c) {
+    if (quarters.size) {
+      for (const [u,v,w] of [[a,b,c],[b,c,a],[c,a,b]]) {
+        const q=quarters.get(pair(u,v))
+        if (q===undefined) continue
+        tri(u,q,w)
+        tri(q,v,w)
+        return
+      }
+    }
     index[used++] = a
     index[used++] = b
     index[used++] = c
@@ -108,7 +155,7 @@ function refine(lists, source, geometry, minEdge) {
 
 // Pool a single camera-only draw, bounded by the visible cut of the quadtree.
 // No allocation per distant leaf and no rebuild while the cut is unchanged.
-export function createNearTerrain(hd,minEdge=0) {
+export function createNearTerrain(hd,minEdge=0,grid=null) {
   const source = hd.geometry.attributes
   const mesh = new T.Mesh(new T.BufferGeometry(), [hd.material].flat()[0])
   mesh.geometry.setDrawRange(0,0)
@@ -122,22 +169,25 @@ export function createNearTerrain(hd,minEdge=0) {
     mesh.receiveShadow = hd.receiveShadow
     if (next.length !== previous.length || next.some((list,i) => list !== previous[i])) {
       const size = next.reduce((n,list) => n + list.length,0)
-      if (size && (mesh.geometry.index?.count ?? 0) < 4*size) {
+      const cut=next.reduce((n,list)=>n+(list.cut ? list.length : 0),0)
+      // A shared edge may also belong to a regular neighbour.
+      const budget=cut ? 10*size : 4*size
+      if (size && ((mesh.geometry.index?.count ?? 0) < budget ||
+          mesh.geometry.attributes.position.count < (cut ? 4 : 2)*size)) {
         mesh.geometry.dispose()
         const geometry = mesh.geometry = new T.BufferGeometry()
         const capacity = 2 ** Math.ceil(Math.log2(size))
-        // Each original index can introduce one vertex and at most one
-        // midpoint. Each triangle becomes at most four triangles.
+        // At most three inserted vertices per edge, ten faces per triangle.
         for (const [name,attr] of Object.entries(source)) {
-          const data = new attr.array.constructor(2*capacity*attr.itemSize)
+          const data = new attr.array.constructor((cut ? 4 : 2)*capacity*attr.itemSize)
           geometry.setAttribute(name,new T.BufferAttribute(data,attr.itemSize,attr.normalized).setUsage(T.DynamicDrawUsage))
         }
-        geometry.setIndex(new T.BufferAttribute(new Uint32Array(4*capacity),1).setUsage(T.DynamicDrawUsage))
+        geometry.setIndex(new T.BufferAttribute(new Uint32Array((cut ? 10 : 4)*capacity),1).setUsage(T.DynamicDrawUsage))
         if (!hd.geometry.boundingBox) hd.geometry.computeBoundingBox()
         geometry.boundingBox = hd.geometry.boundingBox
         geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new T.Sphere())
       }
-      if (size) refine(next,source,mesh.geometry,minEdge)
+      if (size) refine(next,source,mesh.geometry,minEdge,grid)
       else mesh.geometry.setDrawRange(0,0)
       extra = mesh.geometry.drawRange.count - size
       ;[previous,next] = [next,previous]
