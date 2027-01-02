@@ -158,9 +158,9 @@ export async function cloudRegression() {
       panel.getElementById('close').click()
       capture('restored')
     }
-    // At half resolution 4x still uses the overview atlas.
-    // Enter the adaptive cut first, then exercise its GPU morph.
-    state.zoom = 32
+    // At this viewport 32x projects only 5.1 px per cell at the pivot.
+    // Start beyond the intermediate grid threshold before testing the morph.
+    state.zoom = 48
     draw()
     state.angle += .65
     state.pitch = .32

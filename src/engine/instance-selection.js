@@ -20,7 +20,10 @@ export function createInstanceSelection(scene) {
   const box = new T.Box3(), corner = new T.Vector3()
   let mainCamera
   scene.traverse(mesh => {
-    if (!mesh.isInstancedMesh || !mesh.userData.plant || mesh.count < 8) return
+    // Buildings also use only transform + tint. Cull their instances without
+    // ever replacing their meshes with the simplified vegetation model.
+    if (!mesh.isInstancedMesh || !mesh.instanceColor || mesh.count < 8 ||
+        (!mesh.userData.plant && !mesh.name.startsWith('Biome ·'))) return
     const count = mesh.count
     const batch = { mesh, count, visible:count, bounds:new Float64Array(4 * count),
       box:new T.Box3(), previous:new T.Matrix4(), version:-1 }
@@ -93,22 +96,32 @@ export function createInstanceSelection(scene) {
     markRange(mesh.instanceColor, 3 * first, 3 * end)
   }
 
-  return (camera,overview) => {
+  // Spread the largest species over four bands instead of switching the
+  // entire forest on the same frame. Hysteresis is per batch.
+  const plants=batches.filter(b=>b.mesh.userData.plant).sort((a,b)=>b.count-a.count)
+  plants.forEach((batch,i)=>{ batch.threshold=4.1+.42*(i%4) })
+  return (camera,overview,spacing) => {
+    let changed=false
     mainCamera = camera
     view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     for (const batch of batches) {
       const {mesh}=batch
-      if (overview && !mesh.alternate && mesh.geometry.attributes.color) {
+      const proxy=mesh.userData.plant && (spacing>0
+        ? spacing<batch.threshold-(batch.overview ? 0 : .62)
+        : !!overview)
+      if (proxy && !mesh.alternate && mesh.geometry.attributes.color) {
         mesh.alternate=crown(mesh.geometry)
         mesh.addEventListener('dispose',()=>mesh.alternate.dispose())
       }
-      if (mesh.alternate && !!overview!==!!batch.overview) {
+      if (mesh.alternate && proxy!==!!batch.overview) {
+        changed=true
         ;[mesh.geometry,mesh.alternate]=[mesh.alternate,mesh.geometry]
         mesh.boundingSphere=null
         batch.version=-1
-        batch.overview=!!overview
+        batch.overview=proxy
       }
       update(batch)
     }
+    return changed
   }
 }

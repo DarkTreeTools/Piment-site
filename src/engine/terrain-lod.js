@@ -45,6 +45,10 @@ export function selectTerrain(forest, sx, sz, m, scale, focal, near, dt, morph, 
   stats.moving = 0
   function visit(node, collapse = false, hold = false) {
     if (node.skipTerrain) return
+    if (node.useMid) {
+      emit(node,node.mid.indices)
+      return
+    }
     if (node.mixed && !node.fan) {
       if (node.slots) emit(node, null)
       else for (const child of node.children) visit(child)

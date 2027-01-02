@@ -1,3 +1,4 @@
+import { surfaceHeight } from './surface-bvh.js'
 import { T, V } from './math.js'
 import { state } from '../state.js'
 import { reliefRatio } from './context.js'
@@ -16,11 +17,14 @@ function groundBelow(mesh, x, z) {
   let g = mesh.geometry,
     p = g.attributes.position,
     idx = g.index
-  if (!g.boundingBox) g.computeBoundingBox()
-  const b = g.boundingBox
   local.set(x, 0, z).applyMatrix4(inverseWorld)
   x = local.x
   z = local.z
+  const sampled=surfaceHeight(g,x,z)
+  if (sampled!==undefined)
+    return Number.isFinite(sampled) ? local.set(x,sampled,z).applyMatrix4(mesh.matrixWorld).y : -Infinity
+  if (!g.boundingBox) g.computeBoundingBox()
+  const b = g.boundingBox
   if (x < b.min.x || x > b.max.x || z < b.min.z || z > b.max.z) return -Infinity
   let sx = 96 / Math.max(1e-8, b.max.x - b.min.x),
     sz = 96 / Math.max(1e-8, b.max.z - b.min.z)

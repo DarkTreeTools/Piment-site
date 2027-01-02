@@ -153,7 +153,7 @@ export function updateHorizons(renderer, scene, camera, land) {
     renderer.shadowMap.enabled = false
     for (const part of land.sectors ?? []) {
       // The SDF water pass repeats the exact ground indices under overrideMaterial.
-      if (part.visible && part.overview && part.userData.water) {
+      if (part.visible && (part.overview || part.sharesTerrainDepth) && part.userData.water) {
         hidden.push(part)
         part.visible=false
       }

@@ -131,4 +131,15 @@ function alignMapShadows(focus, legacyWidth) {
   })
 }
 
+// Only a local cut with unchanged light matrices can reuse unaffected
+// cascades. The light frustum includes off-camera terrain casting shadows.
+export function refreshTerrainShadows(land) {
+  const box=land.lod?.shadowBounds?.clone().applyMatrix4(land.scene.matrixWorld)
+  for (const {shadow} of mapLights) {
+    if (box && shadow.map && !shadow.needsUpdate && !shadow.getFrustum().intersectsBox(box)) continue
+    shadow.needsUpdate=true
+    state.R.shadowMap.needsUpdate=true
+  }
+}
+
 export { installMapShadows, alignMapShadows }

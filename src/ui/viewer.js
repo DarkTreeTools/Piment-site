@@ -12,7 +12,7 @@ import { updateHorizons, invalidateHorizons, releaseHorizons } from '../engine/g
 import { createRenderer } from '../engine/hdr.js'
 import { updateRoad } from '../engine/route-overlay.js'
 import { shadows, world } from '../config.js'
-import { installMapShadows, alignMapShadows } from '../engine/shadows.js'
+import { installMapShadows, alignMapShadows, refreshTerrainShadows } from '../engine/shadows.js'
 import { protectCamera } from '../engine/camera.js'
 import { atmosphere } from '../engine/atmosphere.js'
 
@@ -550,17 +550,17 @@ function drawView() {
     for (const id of ['start', 'peak']) $(id).style.visibility = 'hidden'
     return
   }
+  state.C.userData.focusDistance=state.C.position.distanceTo(focusHeight)
   state.C.updateMatrixWorld()
   refreshClouds()
   if (updateSectors(state.detailSpec?.land, state.C, state.R.shadowMap.needsUpdate, state.R.domElement.height)) {
     invalidateHorizons()
     // The renderer and each cascade cache depth independently. A new LOD
     // changes the shadow casters even when the light cameras have not moved.
-    for (const light of mapLights) light.shadow.needsUpdate = true
-    state.R.shadowMap.needsUpdate = true
+    refreshTerrainShadows(state.detailSpec.land)
   }
   const lod=state.detailSpec?.land?.lod
-  if (lod?.moving || lod?.nearPending) queueDraw()
+  if (lod?.moving || lod?.nearPending || lod?.pending) queueDraw()
   profiler.filterSectors()
   const proj = new T.Matrix4().multiplyMatrices(state.C.projectionMatrix, state.C.matrixWorldInverse),
     v = new V()

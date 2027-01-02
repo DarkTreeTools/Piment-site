@@ -46,6 +46,9 @@ function maskMaterial(mat, texture, span, wet, bank = false, palette = null) {
    +textureLod(featureField,vec3(featureUV-du-dv,1.),level));
  float aa = max(.38, .55*footprint);
  vec4 feature = mix(1.-smoothstep(vec4(-aa),vec4(aa),dist),coverage,smoothstep(.8,2.,footprint));
+ // Keep sub-texel channels continuous when magnifying the coverage map.
+ // Apply the same threshold on both sides of the water/ground cut.
+ feature.r=max(feature.r,smoothstep(.06,.36,coverage.r)*(1.-smoothstep(.6,1.4,footprint)));
  ${wet ? 'if(feature.r < .5) discard;' : `
  ${bank ? 'if(feature.r >= .5) discard;' : 'feature.r = 0.;'}
  vec3 roadWeight = vec3(max(0.,feature.g-feature.b),max(0.,feature.b-feature.a),feature.a);

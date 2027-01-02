@@ -77,3 +77,42 @@ test('one tree leaving a full batch swaps at most one pair', () => {
   const changed = colors.reduce((n, v, i) => n + (v !== mesh.instanceColor.array[i]), 0)
   assert.equal(changed, 2)
 })
+
+test('building batches retain the original model and restore shadow visibility',()=>{
+  const {scene,mesh}=grove(64)
+  mesh.userData.plant=false
+  mesh.name='Biome · maison'
+  const original=mesh.geometry, select=createInstanceSelection(scene)
+  const camera=new T.OrthographicCamera(-2,2,2,-2,.1,50)
+  camera.position.set(0,0,20)
+  camera.updateMatrixWorld()
+  select(camera,32,1)
+  mesh.onBeforeRender(null,scene,camera)
+  assert.ok(mesh.count>0 && mesh.count<64)
+  assert.equal(mesh.geometry,original)
+  mesh.onAfterRender()
+  assert.equal(mesh.count,64)
+})
+
+test('forest refinement has independent bands with a stable return margin',()=>{
+  const scene=new T.Group()
+  const batches=[64,48,32,16].map(n=>grove(n).mesh)
+  for (const mesh of batches) {
+    const n=mesh.geometry.attributes.position.count
+    mesh.geometry.setAttribute('color',new T.Float32BufferAttribute(new Float32Array(3*n).fill(1),3))
+    scene.add(mesh)
+  }
+  const originals=batches.map(m=>m.geometry)
+  const select=createInstanceSelection(scene), camera=new T.OrthographicCamera()
+  const detailed=()=>batches.filter((mesh,i)=>mesh.geometry===originals[i]).length
+  assert.equal(select(camera,32,1),true)
+  assert.equal(detailed(),0)
+  assert.equal(select(camera,32,4.25),true)
+  assert.equal(detailed(),1)
+  assert.equal(select(camera,32,3.9),false)
+  assert.equal(detailed(),1)
+  assert.equal(select(camera,32,5.6),true)
+  assert.equal(detailed(),4)
+  assert.equal(select(camera,32,3),true)
+  assert.equal(detailed(),0)
+})

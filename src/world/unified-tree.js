@@ -1,3 +1,4 @@
+import { transitionGrid } from './transition-grid.js'
 import { terrainPyramid } from './terrain-pyramid.js'
 
 // Face slots 0..5 keep the original ground material groups. Water uses
@@ -16,7 +17,7 @@ export function packSoil(pixels, labels, grid, width, height) {
   return { pixels, layers:Math.ceil(pixels.length/(width*height*4)) }
 }
 
-export function unifiedTree(ground, water, grid, dryCount) {
+export function unifiedTree(ground, water, grid, dryCount, source) {
   const { cols, rows, mapWidth, mapDepth } = grid
   const sx = mapWidth / (cols - 1), sz = mapDepth / (rows - 1)
   const gx = (cols - 1) / 2, gz = (rows - 1) / 2
@@ -177,11 +178,28 @@ export function unifiedTree(ground, water, grid, dryCount) {
     let feature = false
     for (let j=z; j<z+n; j+=4) for (let i=x; i<x+n; i+=4) {
       const block = leaves.get(key(i,j))
-      if (!block || block.locked) return node
+      if (!block || (block.locked && (n!==16 || block.slots[4]))) return node
       blocks.push(block)
       feature ||= block.road || block.wet
     }
-    if (feature) support(node,x,z,blocks)
+    if (source && n===16) {
+      const tile=transitionGrid(x,z,n,blocks,ground,water,source)
+      if (tile) {
+        const start=points.length/3
+        for (let i=0;i<tile.sources.length;i++) {
+          const k=3*i
+          points.push(tile.positions[k],tile.positions[k+1],tile.positions[k+2])
+          normalSources.push(tile.sources[i])
+          colors.push(91,112,62)
+          tones.push(0,0,0)
+          hydro.push(0,0,0)
+        }
+        const indices=Uint32Array.from(tile.indices,id=>start+id)
+        indices.lodSide=8
+        node.mid={indices,wet:tile.wet,narrow:tile.narrow,faces:tile.faces,roads:tile.roads,banks:tile.banks}
+      }
+    }
+    if (feature && !blocks.some(b=>b.locked)) support(node,x,z,blocks)
     return node
   }
   const { forest } = terrainPyramid(ground.attributes, ground.index.array.subarray(0,dryCount),

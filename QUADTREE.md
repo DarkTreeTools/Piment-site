@@ -15,6 +15,16 @@ Les trois cascades d’ombres couvrent des largeurs fixes de 0,7, √21 et 30 un
 - Une tuile mixte éloignée utilise un seul éventail. Les deux passes opaques terre et eau partagent les mêmes positions et les mêmes indices. Le champ de distance et la couverture déterminent les contours. Les points du périmètre restent présents pour raccorder les voisins. Les ponts restent indépendants. Les murs, les zones incomplètes et les petits éléments non représentables peuvent imposer du détail.
 - Le morphing temporel reste actif dans les sous-arbres de sol uniforme. Les nœuds mixtes changent de support par seuil avec hystérésis. Les économies de triangles SDF sont déjà comprises dans le total du quadtree unifié. Les valeurs globales incluent les lots hors champ. Comparer aussi les triangles effectivement soumis à la caméra principale.
 
+## Zoom intermédiaire depuis la v0.411
+
+La caméra utilise la taille projetée d’une cellule au point visé pour quitter la vue d’ensemble. Quand la vue devient rasante, le premier plan reprend progressivement la priorité. L’entrée et la sortie ont des seuils distincts. La végétation change de modèle en quatre groupes. Les bâtiments conservent leurs modèles et seules les instances hors champ sont retirées de la vue principale.
+
+Les tuiles de 16 × 16 cellules qui contiennent beaucoup de découpes peuvent utiliser une grille intermédiaire. Les bords reprennent les segments de la géométrie détaillée et le diagnostic les présente sous forme de quatre quadrants de 8 × 8. Une tuile partielle, un raccord incomplet ou une grille plus coûteuse que la géométrie d’origine conserve les triangles détaillés. Le terrain et l’eau partagent les indices de cette grille. Le champ de distance dessine les routes et les berges jusqu’au rétablissement des découpes locales.
+
+La taille projetée de la chaussée et la part d’eau dans les cellules traversées par une rivière influencent l’ordre de raffinement. Le sélecteur répartit les changements sur plusieurs images avec un budget indicatif de 72 000 faces d’origine par image. Une première tuile plus lourde peut toujours passer. Ce budget ne limite ni le total de la scène ni le coût des ombres.
+
+Le moteur conserve les objets hors champ dans les passes d’ombre. Pour un changement local de grille, il teste les volumes des cascades contre la zone modifiée. Un changement global ou une interpolation continue exige une mise à jour complète. Les sondes verticales de caméra utilisent l’index spatial de pointage déjà construit pour l’eau.
+
 ## Eau
 
 La troisième couche de la texture de masques contient deux cartes statiques interpolées depuis les triangles d’eau. Elles décrivent la distance à la berge, la teinte, les hauts-fonds, la classe et le substrat. Elles ne stockent pas les sédiments mobiles. Le programme distant reprend les uniformes du matériau d’origine, notamment la texture dynamique de courant, de teinte et de concentration, les rapides, les vagues et le masque de réflexion HDR. La simulation des affluents reste dépendante des données hydrographiques vérifiées disponibles sur le parcours.

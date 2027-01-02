@@ -1009,7 +1009,7 @@ async function buildLand(
     const queries = surfaceQueries(grid, inside, zGrid, waterTypes, fields)
     Object.assign(hd.userData, queries)
     source = {
-      frame, grid, inside, height, min, factor, zGrid, features,
+      frame, grid, inside, height, min, factor, zGrid, features, roadWidth:2*(network?.halfWidth || 0),
       ...classification(grid, biomeMap, waterTypes, directions, coverMap),
       ...queries,
     }

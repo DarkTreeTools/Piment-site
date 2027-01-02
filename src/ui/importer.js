@@ -1,4 +1,5 @@
 import { importTimings } from '../performance.js'
+import { updateHorizons, invalidateHorizons } from '../engine/gtao.js'
 import { updateSectors } from '../engine/sectors.js'
 import { state } from '../state.js'
 import { clearIncidents, incidentReporter } from '../diagnostics.js'
@@ -151,8 +152,21 @@ async function importWithRelief(source, selectedAt) {
       advance(98, 'Preparing terrain details')
       await paintFrame()
       if (importId !== state.importNumber) return
-      updateSectors(terrain,state.C,true,state.R.domElement.height*12)
-      state.R.render(state.S,state.C)
+      const height=state.R.domElement.height*12
+      // Touch both sets of buffers while the import screen is visible.
+      // A later first-use upload on a road tile would block the zoom.
+      try {
+        for (const pass of ['detail','grid']) {
+          terrain.lod.prime=pass
+          updateSectors(terrain,state.C,true,height)
+          invalidateHorizons()
+          updateHorizons(state.R,state.S,state.C,terrain)
+          state.R.render(state.S,state.C)
+        }
+      } finally {
+        terrain.lod.prime=false
+        invalidateHorizons()
+      }
       draw()
       timing.mark('Terrain détaillé préparé')
     }

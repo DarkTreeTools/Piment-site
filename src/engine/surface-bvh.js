@@ -64,6 +64,40 @@ export function indexSurface(mesh) {
   trees.set(g, levels)
 }
 
+// Vertical camera probes use the existing picking BVH, in local space.
+// Return undefined only for unindexed props that need the legacy fallback.
+export function surfaceHeight(g,x,z) {
+  const levels=trees.get(g)
+  if (!levels) return
+  const p=g.attributes.position, index=g.index?.array
+  const count=index?.length ?? p.count
+  let best=-Infinity
+  function visit(level,i) {
+    const bounds=levels[level], k=6*i
+    const dx=(bounds[k+3]-bounds[k])*1e-6, dz=(bounds[k+5]-bounds[k+2])*1e-6
+    if (x<bounds[k]-dx || x>bounds[k+3]+dx || z<bounds[k+2]-dz ||
+        z>bounds[k+5]+dz || best>bounds[k+4]) return
+    if (level) {
+      const end=Math.min((i+1)*fanout,levels[level-1].length/6)
+      for (let j=i*fanout;j<end;j++) visit(level-1,j)
+      return
+    }
+    const end=Math.min((i+1)*leafSize,count)
+    for (let j=i*leafSize;j<end;j+=3) {
+      const a=index ? index[j] : j, b=index ? index[j+1] : j+1, c=index ? index[j+2] : j+2
+      const X=p.getX(a), Z=p.getZ(a)
+      const u=p.getX(b)-X, v=p.getZ(b)-Z, r=p.getX(c)-X, s=p.getZ(c)-Z
+      const det=u*s-v*r
+      if (Math.abs(det)<1e-13) continue
+      const f=((x-X)*s-(z-Z)*r)/det, h=((z-Z)*u-(x-X)*v)/det
+      if (f>=-1e-6 && h>=-1e-6 && f+h<=1.000001)
+        best=Math.max(best,(1-f-h)*p.getY(a)+f*p.getY(b)+h*p.getY(c))
+    }
+  }
+  visit(levels.length-1,0)
+  return best
+}
+
 // Le changement d'amplification du relief agit sur matrixWorld, jamais sur le BVH.
 export function pickSurface(caster, surfaces) {
   const ray = new T.Ray(),

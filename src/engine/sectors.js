@@ -143,7 +143,10 @@ export function updateSectors(land, camera, refreshShadows, height) {
     refreshShadows ||= changed
   }
   const overview=land.featureMask?.overview || 0
-  land.selectInstances?.(camera,overview)
+  if (land.selectInstances?.(camera,overview,land.featureMask?.spacing)) {
+    changed=refreshShadows=true
+    land.lod.shadowBounds=null
+  }
   for (const part of land.sectors) {
     if ((part.overview || 0) !== overview) {
       part.visible = false
